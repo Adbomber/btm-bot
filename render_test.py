@@ -39,8 +39,9 @@ def hex_to_rgb(h: str, default=(245, 197, 66)) -> tuple[int, int, int]:
 
 def get_episode_plan(topic: str, feedback: str) -> dict:
     prompt = (
-        f"Create a Story Arcade 2D episode visual plan JSON for: {topic}.\n"
+        f"Create a 100% canon-accurate Story Arcade 2D episode visual plan JSON for: {topic}.\n"
         f"Apply ALL user feedback carefully (including specific panel tweaks): {feedback or 'None'}\n"
+        "CRITICAL: Put the villain in their OWN canon-accurate location (bg_villain), NEVER in the hero's secret base.\n"
         "Return ONLY valid JSON with this exact structure:\n"
         "{\n"
         '  "episode_title": "BATMAN",\n'
@@ -50,31 +51,33 @@ def get_episode_plan(topic: str, feedback: str) -> dict:
         '    "skin_color": "#e4bca0", "eye_color": "#ffffff", "belt_color": "#f2be35", "hair_color": "#111111",\n'
         '    "has_cape": true, "has_ears": true, "has_mask_jaw": true, "has_full_mask": false,\n'
         '    "has_teeth": false, "has_hair": false, "has_glasses": false, "has_gauntlet_fins": true,\n'
-        '    "is_ally": false, "is_villain": false, "pose": "hero_batarang"\n'
+        '    "is_ally": false, "is_villain": false, "pose": "hero_batarang", "emblem_type": "bat"\n'
         "  },\n"
         '  "villain": {\n'
         '    "name": "THE JOKER", "role": "BOSS THREAT", "suit_primary": "#6b2ea0", "suit_secondary": "#3b175c",\n'
         '    "skin_color": "#f2f4f2", "eye_color": "#d8ff3b", "belt_color": "#ff8826", "hair_color": "#28d652",\n'
         '    "has_cape": false, "has_ears": false, "has_mask_jaw": false, "has_full_mask": false,\n'
         '    "has_teeth": true, "has_hair": true, "has_glasses": false, "has_gauntlet_fins": false,\n'
-        '    "is_ally": false, "is_villain": true, "pose": "villain_card"\n'
+        '    "is_ally": false, "is_villain": true, "pose": "villain_card", "emblem_type": "none"\n'
         "  },\n"
         '  "side_char": {\n'
         '    "name": "COMM. GORDON", "role": "ALLY // NPC", "suit_primary": "#a68964", "suit_secondary": "#6e583d",\n'
         '    "skin_color": "#e6bca0", "eye_color": "#ffffff", "belt_color": "#453322", "hair_color": "#d0ccc2",\n'
         '    "has_cape": false, "has_ears": false, "has_mask_jaw": false, "has_full_mask": false,\n'
         '    "has_teeth": false, "has_hair": true, "has_glasses": true, "has_gauntlet_fins": false,\n'
-        '    "is_ally": true, "is_villain": false, "pose": "ally_flashlight"\n'
+        '    "is_ally": true, "is_villain": false, "pose": "ally_flashlight", "emblem_type": "none"\n'
         "  },\n"
         '  "bg_1": {"name": "GOTHAM ROOFTOPS", "type": "city", "sky_top": "#121036", "sky_bottom": "#3b235a", "accent": "#f5c542"},\n'
         '  "bg_2": {"name": "THE BATCAVE", "type": "cave", "sky_top": "#0b1120", "sky_bottom": "#192d4a", "accent": "#38d4ff"},\n'
+        '  "bg_villain": {"name": "ACE CHEMICALS", "type": "warehouse", "sky_top": "#140b24", "sky_bottom": "#2a143d", "accent": "#39ff6a"},\n'
         '  "hud": {\n'
         '    "location": "GOTHAM • NIGHT", "stage_badge": "STAGE • GOTHAM", "status_text": "WATCHING",\n'
         '    "card_type": "VIGILANTE", "card_origin": "CRIME ALLEY", "card_alias": "BRUCE WAYNE",\n'
         '    "meter_label": "FEAR", "stamp_text": "HERO?"\n'
         "  }\n"
         "}\n"
-        "For bg_1.type and bg_2.type, pick ONLY from: city, alley, cave, lab, ocean."
+        "For bg_1.type, bg_2.type, and bg_villain.type, pick ONLY from: city, alley, cave, warehouse, lab, ocean.\n"
+        "For emblem_type, pick ONLY from: bat, spider, bolt, shield, none."
     )
     resp = client.models.generate_content(
         model="gemini-3.5-flash-lite",
@@ -115,10 +118,8 @@ def make_vignette() -> Image.Image:
 def add_rain_and_mist(img: Image.Image, seed: int = 7, frame_idx: int = 0):
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
-    # Soft atmospheric mist near bottom
     for my, ma in [(H - 220, 26), (H - 160, 38), (H - 100, 48)]:
         d.ellipse([-200, my, W + 200, my + 240], fill=(145, 175, 225, ma))
-    # Slanted rain streaks
     rng = np.random.default_rng(seed)
     rx_arr = rng.integers(0, W, size=95)
     ry_arr = rng.integers(0, H, size=95)
@@ -147,8 +148,50 @@ def build_scene_background(
     img = Image.fromarray(np.repeat(grad, W, axis=1)).convert("RGBA")
     d = ImageDraw.Draw(img)
 
-    if btype == "cave":
-        # 1. Layered cave depth walls, stalactites & hanging cables
+    if btype == "warehouse":
+        # VILLAIN LAIR / ACE CHEMICALS: Industrial brick, pipes, glowing toxic vats, hazard floor
+        # Brick wall horizontal mortar lines
+        for by in range(80, H - 170, 56):
+            d.line([(0, by), (W, by)], fill=(12, 8, 18, 120), width=3)
+        # Overhead steel girders & hanging pipes
+        d.rectangle([0, 0, W, 95], fill=(20, 16, 28, 255), outline=INK, width=5)
+        for gx in range(140, W, 320):
+            d.line([(gx, 0), (gx - 90, 95)], fill=(38, 32, 52, 255), width=8)
+            d.line([(gx, 0), (gx + 90, 95)], fill=(38, 32, 52, 255), width=8)
+        # Hanging industrial overhead lamps + green/purple glow cones
+        lights = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ld = ImageDraw.Draw(lights)
+        for lx in (380, 960, 1540):
+            d.line([(lx, 95), (lx, 175)], fill=INK, width=6)
+            d.polygon([(lx - 45, 205), (lx + 45, 205), (lx + 20, 170), (lx - 20, 170)], fill=(35, 38, 48, 255), outline=INK)
+            ld.polygon([(lx - 35, 205), (lx + 35, 205), (lx + 240, H - 160), (lx - 240, H - 160)], fill=(*accent, 34))
+        img.alpha_composite(lights)
+
+        # Glowing Chemical Vats on left & right
+        for vx1, vx2 in [(160, 460), (1460, 1760)]:
+            # Vat body
+            d.rectangle([vx1, 460, vx2, H - 165], fill=(28, 34, 46, 255), outline=INK, width=6)
+            # Glowing toxic liquid top + bubbles
+            d.ellipse([vx1 - 8, 435, vx2 + 8, 490], fill=(*accent, 235), outline=INK, width=5)
+            for bx, by, br in [(vx1 + 70, 410, 18), (vx1 + 150, 385, 24), (vx1 + 220, 420, 14)]:
+                d.ellipse([bx - br, by - br, bx + br, by + br], fill=(*accent, 145), outline=(*accent, 255), width=3)
+            # Toxic hazard symbol bar on vat
+            d.rectangle([vx1 + 35, 560, vx2 - 35, 620], fill=(245, 200, 42, 255), outline=INK, width=4)
+            d.polygon([(vx1 + 150, 568), (vx1 + 178, 612), (vx1 + 122, 612)], fill=INK)
+
+        # Stacked crates & barrels in mid-background
+        d.rectangle([520, H - 310, 680, H - 165], fill=(64, 46, 36, 255), outline=INK, width=5)
+        d.line([(520, H - 310), (680, H - 165)], fill=INK, width=4)
+        d.rectangle([1260, H - 290, 1400, H - 165], fill=(54, 38, 68, 255), outline=INK, width=5)
+
+        # Concrete factory floor with yellow/black hazard stripe edge
+        d.rectangle([0, H - 165, W, H], fill=(20, 20, 28, 255), outline=INK, width=5)
+        d.rectangle([0, H - 165, W, H - 140], fill=(242, 196, 42, 255), outline=INK, width=4)
+        for hx in range(-40, W + 40, 80):
+            d.polygon([(hx, H - 165), (hx + 34, H - 165), (hx + 14, H - 140), (hx - 20, H - 140)], fill=INK)
+
+    elif btype == "cave":
+        # THE BATCAVE: Rocky stalactites, glowing Batsuit case, Batcomputer, sleek Batmobile
         rng = np.random.default_rng(19)
         for i in range(-60, W + 120, 95):
             sh = int(rng.integers(110, 280))
@@ -158,11 +201,9 @@ def build_scene_background(
         d.polygon([(0, 0), (300, 0), (235, 420), (275, H), (0, H)], fill=(14, 18, 30, 255), outline=INK)
         d.polygon([(W, 0), (W - 300, 0), (W - 235, 420), (W - 275, H), (W, H)], fill=(14, 18, 30, 255), outline=INK)
 
-        # Hanging power cables across ceiling
         d.arc([240, -60, 820, 240], 15, 165, fill=(10, 12, 18, 255), width=6)
         d.arc([1050, -40, 1680, 220], 15, 165, fill=(10, 12, 18, 255), width=6)
 
-        # Dual-color overhead spotlight cones (Cyan + Warm Amber)
         lights = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         ld = ImageDraw.Draw(lights)
         ld.polygon([(340, 0), (410, 0), (540, H - 160), (210, H - 160)], fill=(*accent, 34))
@@ -170,22 +211,22 @@ def build_scene_background(
         ld.polygon([(1480, 0), (1560, 0), (1780, H - 160), (1260, H - 160)], fill=(*warm, 32))
         img.alpha_composite(lights)
 
-        # 2. Lit Glass Batsuit Display Case (left side) — visibly glowing interior!
+        # Clean Lit Glass Batsuit Display Case (no distracting thick slash)
         cx1, cy1, cx2, cy2 = 250, 290, 465, H - 190
-        d.rectangle([cx1, cy1, cx2, cy2], fill=(28, 62, 92, 210), outline=(*accent, 255), width=6)
+        d.rectangle([cx1, cy1, cx2, cy2], fill=(24, 54, 82, 210), outline=(*accent, 255), width=6)
         d.rectangle([cx1 - 14, cy1 - 28, cx2 + 14, cy1], fill=(32, 40, 56, 255), outline=INK, width=4)
         d.rectangle([cx1 - 14, cy2, cx2 + 14, cy2 + 30], fill=(32, 40, 56, 255), outline=INK, width=4)
-        # Bright spotlight glow inside case + clear Batsuit armor silhouette
         scx = (cx1 + cx2) // 2
-        d.ellipse([scx - 75, cy1 + 40, scx + 75, cy1 + 290], fill=(*accent, 65))
+        d.ellipse([scx - 75, cy1 + 40, scx + 75, cy1 + 290], fill=(*accent, 55))
         d.rounded_rectangle([scx - 28, cy1 + 60, scx + 28, cy1 + 122], radius=16, fill=(22, 28, 40, 255), outline=INK, width=3)
         d.polygon([(scx - 24, cy1 + 70), (scx - 26, cy1 + 36), (scx - 10, cy1 + 62)], fill=(22, 28, 40, 255))
         d.polygon([(scx + 24, cy1 + 70), (scx + 26, cy1 + 36), (scx + 10, cy1 + 62)], fill=(22, 28, 40, 255))
         d.polygon([(scx - 54, cy1 + 126), (scx + 54, cy1 + 126), (scx + 40, cy1 + 290), (scx - 40, cy1 + 290)], fill=(38, 46, 62, 255), outline=INK)
         d.rectangle([scx - 42, cy1 + 250, scx + 42, cy1 + 268], fill=(242, 190, 53, 255), outline=INK, width=2)
-        d.line([(cx1 + 24, cy1 + 22), (cx2 - 35, cy1 + 185)], fill=(225, 248, 255, 75), width=12)
+        # Subtle thin corner glass reflections
+        d.line([(cx1 + 14, cy1 + 18), (cx1 + 14, cy1 + 95)], fill=(220, 245, 255, 85), width=4)
 
-        # 3. Giant Multi-Screen Batcomputer Console (center)
+        # Giant Multi-Screen Batcomputer Console
         mx1, my1, mx2, my2 = 540, 220, 1220, 620
         d.rounded_rectangle([mx1, my1, mx2, my2], radius=14, fill=(12, 28, 48, 255), outline=(*accent, 255), width=6)
         for gx in range(mx1 + 40, mx2, 60):
@@ -197,7 +238,6 @@ def build_scene_background(
             d.ellipse([rcx - rr, rcy - rr, rcx + rr, rcy + rr], outline=(*accent, 155), width=3)
         d.ellipse([rcx + 55, rcy - 65, rcx + 85, rcy - 35], fill=(255, 65, 65, 255), outline=(255, 230, 230, 255), width=3)
 
-        # Side amber/cyan telemetry screen (right-top)
         rx1, ry1, rx2, ry2 = 1255, 260, 1630, 520
         d.rounded_rectangle([rx1, ry1, rx2, ry2], radius=12, fill=(14, 28, 44, 255), outline=(*warm, 240), width=5)
         for i, bx in enumerate(range(rx1 + 28, rx2 - 28, 26)):
@@ -205,27 +245,28 @@ def build_scene_background(
             col = warm if i % 3 == 0 else accent
             d.rectangle([bx, ry2 - 32 - bh, bx + 16, ry2 - 32], fill=(*col, 210))
 
-        # 4. Batmobile Turntable Silhouette (bottom-right)
-        d.ellipse([1270, H - 235, 1750, H - 145], fill=(22, 32, 48, 255), outline=(*warm, 230), width=5)
+        # Sleek Batmobile with rear fin + wheels on turntable
+        d.ellipse([1260, H - 220, 1760, H - 155], fill=(22, 32, 48, 255), outline=(*warm, 230), width=5)
         car = [
-            (1320, H - 195), (1380, H - 255), (1540, H - 275), (1655, H - 255),
-            (1715, H - 210), (1715, H - 180), (1320, H - 180),
+            (1310, H - 205), (1330, H - 275), (1385, H - 235), (1465, H - 268),
+            (1585, H - 262), (1685, H - 225), (1715, H - 195), (1310, H - 195),
         ]
-        d.polygon(car, fill=(18, 22, 32, 255), outline=INK)
-        d.line(car + [car[0]], fill=(*accent, 210), width=4)
-        # Glowing cockpit & headlights
-        d.polygon([(1470, H - 252), (1565, H - 258), (1595, H - 228), (1450, H - 228)], fill=(*accent, 190))
-        d.ellipse([1685, H - 212, 1712, H - 195], fill=(255, 230, 110, 255))
-        d.ellipse([1320, H - 212, 1345, H - 195], fill=(255, 65, 65, 255))
+        d.polygon(car, fill=(24, 30, 42, 255), outline=INK)
+        d.line(car + [car[0]], fill=(*accent, 200), width=4)
+        # Cockpit canopy + wheels + glowing lights
+        d.polygon([(1475, H - 258), (1570, H - 256), (1595, H - 228), (1460, H - 228)], fill=(*accent, 210))
+        for wx in (1395, 1625):
+            d.ellipse([wx - 34, H - 228, wx + 34, H - 160], fill=(12, 14, 20, 255), outline=INK, width=5)
+            d.ellipse([wx - 16, H - 210, wx + 16, H - 178], fill=(65, 75, 95, 255), outline=(*accent, 200), width=3)
+        d.ellipse([1688, H - 216, 1715, H - 200], fill=(255, 230, 110, 255))
+        d.ellipse([1312, H - 216, 1335, H - 200], fill=(255, 65, 65, 255))
 
-        # Keyboard desk console below screens
         d.polygon([(520, 635), (1240, 635), (1280, 770), (480, 770)], fill=(22, 28, 42, 255), outline=INK)
         d.line([(520, 635), (1240, 635)], fill=(*accent, 220), width=4)
         for i, kx in enumerate(range(560, 1180, 48)):
             col = warm if i % 4 == 0 else accent
             d.rectangle([kx, 665, kx + 28, 690], fill=(*col, 175))
 
-        # 5. Foreground Steel Catwalk with Warm Amber Floor Strips
         d.rectangle([0, H - 165, W, H], fill=(18, 24, 36, 255), outline=INK, width=5)
         d.line([0, H - 165, W, H - 165], fill=(*warm, 235), width=5)
         for rx in range(0, W, 120):
@@ -268,8 +309,7 @@ def build_scene_background(
                 d.arc([wx - off, wy, wx - off + 170, wy + 34], 180, 360, fill=(*accent, 145), width=4)
 
     else:
-        # VIBRANT GOTHAM ROOFTOPS: Purple-Indigo Dusk Sky + Clouds + Bat-Signal + Neon Signs + Water Tower
-        # 1. Soft clouds & bright moon
+        # VIBRANT GOTHAM ROOFTOPS
         clouds = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         cd = ImageDraw.Draw(clouds)
         for cx, cy, rw, rh in [(320, 220, 260, 75), (980, 180, 340, 85), (1540, 270, 280, 75)]:
@@ -279,7 +319,6 @@ def build_scene_background(
             cd.ellipse([mx - r, my - r, mx + r, my + r], fill=(235, 242, 255, a))
         img.alpha_composite(clouds.filter(ImageFilter.GaussianBlur(radius=5)))
 
-        # 2. Iconic Bat-Signal spotlight cone
         sig = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         sd = ImageDraw.Draw(sig)
         sx, sy = 620, 220
@@ -292,7 +331,6 @@ def build_scene_background(
         ], fill=(16, 18, 30, 215))
         img.alpha_composite(sig.filter(ImageFilter.GaussianBlur(radius=2)))
 
-        # 3. Multi-Layer Skyline with Warm Orange + Cyan + Red Neon Signs
         neon_palette = [(255, 72, 118), (56, 220, 255), (255, 176, 56)]
         for seed, min_h, max_h, col, win_a, shift in [
             (12, 300, 570, (34, 30, 62, 255), 85, parallax_px // 2),
@@ -309,7 +347,6 @@ def build_scene_background(
                 if rng.random() > 0.62:
                     ax = x + bw // 2
                     d.polygon([(ax - 18, ty), (ax + 18, ty), (ax, ty - 65)], fill=col, outline=INK)
-                # Glowing neon rooftop billboard on select mid-layer buildings
                 if seed == 33 and b_idx % 3 == 1:
                     nc = neon_palette[b_idx % len(neon_palette)]
                     d.rectangle([x + 14, ty - 38, x + bw - 14, ty - 6], fill=(16, 18, 28, 255), outline=(*nc, 255), width=4)
@@ -322,7 +359,6 @@ def build_scene_background(
                 x += bw - 8
                 b_idx += 1
 
-        # 4. Foreground Rooftop Props: Water Tower (left) + AC Unit (right) + Brick Parapet
         wtx, wty = 190, H - 430
         for leg_x in (wtx - 58, wtx, wtx + 58):
             d.line([(leg_x, wty + 115), (leg_x + (leg_x - wtx) * 0.25, H - 150)], fill=(22, 24, 34, 255), width=10)
@@ -342,7 +378,6 @@ def build_scene_background(
         d.line([(0, H - 166), (W, H - 166)], fill=(185, 205, 245, 150), width=3)
 
     if police_lights:
-        # Red & Blue GCPD siren glow on background edges for Ally panel
         pl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         pd = ImageDraw.Draw(pl)
         pd.ellipse([120, H - 460, 620, H + 40], fill=(40, 120, 255, 85))
@@ -394,7 +429,6 @@ def draw_puppet(
     mode: str = "hero",
     flash: float = 0.0,
 ):
-    """Story Arcade puppet with bright rim glow, unique poses, and hand props (Batarang, Card, Flashlight)."""
     suit1 = hex_to_rgb(char_cfg.get("suit_primary", "#3a4558"), (58, 69, 88))
     suit2 = hex_to_rgb(char_cfg.get("suit_secondary", "#1a202e"), (26, 32, 46))
     skin = hex_to_rgb(char_cfg.get("skin_color", "#e4bca0"), (228, 188, 160))
@@ -413,6 +447,7 @@ def draw_puppet(
     is_ally = bool(char_cfg.get("is_ally", False))
     is_villain = bool(char_cfg.get("is_villain", False))
     pose = str(char_cfg.get("pose", "idle")).lower()
+    emblem_type = str(char_cfg.get("emblem_type", "bat")).lower()
 
     s = scale
     ow = max(4, int(6 * s))
@@ -420,7 +455,6 @@ def draw_puppet(
     px = cx + math.sin(t * 1.5) * 4 * s
     py = cy + breath
 
-    # 0. Subtle Backlight Halo behind dark characters so they pop off the background
     if mode == "hero":
         halo = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         hd_draw = ImageDraw.Draw(halo)
@@ -430,7 +464,7 @@ def draw_puppet(
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
 
-    # 1. Cape (flared wider for hero_batarang pose)
+    # 1. Cape
     if has_cape:
         flare = 55 * s if pose == "hero_batarang" else 0
         w1 = math.sin(t * 4.8) * 24 * s
@@ -465,9 +499,20 @@ def draw_puppet(
             d.polygon(mantle, fill=(*suit2, 255))
             d.line(mantle + [mantle[0]], fill=INK, width=ow)
         d.line([(px - 80 * s, py - 122 * s), (px, py - 108 * s), (px + 80 * s, py - 122 * s)], fill=INK, width=max(2, int(4 * s)))
-        em = [(px, py - 180 * s), (px + 54 * s, py - 156 * s), (px + 22 * s, py - 134 * s), (px, py - 124 * s), (px - 22 * s, py - 134 * s), (px - 54 * s, py - 156 * s)]
-        d.polygon(em, fill=(*suit2, 255))
-        d.line(em + [em[0]], fill=(*accent_rgb, 240), width=max(2, int(4 * s)))
+        # Accurate Chest Emblem
+        if emblem_type == "bat":
+            ey = py - 156 * s
+            d.ellipse([px - 56 * s, ey - 26 * s, px + 56 * s, ey + 26 * s], fill=(*belt, 255), outline=INK, width=max(2, int(4 * s)))
+            bat_logo = [
+                (px, ey - 14 * s), (px + 10 * s, ey - 4 * s), (px + 42 * s, ey - 16 * s),
+                (px + 28 * s, ey + 8 * s), (px + 12 * s, ey + 5 * s), (px, ey + 18 * s),
+                (px - 12 * s, ey + 5 * s), (px - 28 * s, ey + 8 * s), (px - 42 * s, ey - 16 * s),
+                (px - 10 * s, ey - 4 * s),
+            ]
+            d.polygon(bat_logo, fill=INK)
+        elif emblem_type != "none":
+            em = [(px, py - 180 * s), (px + 48 * s, py - 156 * s), (px, py - 128 * s), (px - 48 * s, py - 156 * s)]
+            d.polygon(em, fill=(*accent_rgb, 240), outline=INK)
     else:
         d.polygon([(px - 44 * s, py - 236 * s), (px + 44 * s, py - 236 * s), (px, py - 110 * s)], fill=(242, 245, 250, 255), outline=INK)
         d.polygon([(px - 12 * s, py - 224 * s), (px + 12 * s, py - 224 * s), (px + 16 * s, py - 115 * s), (px, py - 88 * s), (px - 16 * s, py - 115 * s)], fill=(*belt, 255), outline=INK)
@@ -484,11 +529,11 @@ def draw_puppet(
         d.rounded_rectangle([px + (pouch_x - 14) * s, py - 18 * s, px + (pouch_x + 14) * s, py + 25 * s], radius=int(4 * s), fill=(*belt, 255), outline=INK, width=max(2, int(4 * s)))
     d.rounded_rectangle([px - 22 * s, py - 18 * s, px + 22 * s, py + 24 * s], radius=int(5 * s), fill=(*accent_rgb, 255), outline=INK, width=max(3, int(4 * s)))
 
-    # 4. Unique Articulated Poses + Hand Props!
+    # 4. Articulated Poses + Hand Props
     arm_angles = {
-        "hero_batarang": ((-1, 114, 145), (1, 52, 18)),       # Right arm raised holding Batarang
-        "villain_card": ((-1, 138, 195), (1, 42, -15)),       # Both arms out wide, right hand holding Joker Card
-        "ally_flashlight": ((-1, 108, 95), (1, 68, 42)),      # Right arm angled holding lit Flashlight
+        "hero_batarang": ((-1, 114, 145), (1, 52, 18)),
+        "villain_card": ((-1, 138, 195), (1, 42, -15)),
+        "ally_flashlight": ((-1, 108, 95), (1, 68, 42)),
     }.get(pose, ((-1, 106, 94), (1, 74, 86)))
 
     for side, deg1, deg2 in arm_angles:
@@ -510,11 +555,9 @@ def draw_puppet(
         fist_col = suit2 if (has_mask_jaw or has_full_mask) else skin
         d.rounded_rectangle([hd[0] - fr, hd[1] - fr * 0.8, hd[0] + fr, hd[1] + fr * 1.1], radius=int(10 * s), fill=(*fist_col, 255), outline=INK, width=ow)
 
-        # Hand Props on Right Hand (side == 1)
         if side == 1 and mode == "hero":
             hx_p, hy_p = hd
             if pose == "hero_batarang":
-                # Golden-edged Batarang in hand
                 bat = [
                     (hx_p - 46 * s, hy_p - 22 * s), (hx_p - 12 * s, hy_p - 6 * s),
                     (hx_p, hy_p - 18 * s), (hx_p + 12 * s, hy_p - 6 * s),
@@ -524,23 +567,20 @@ def draw_puppet(
                 d.polygon(bat, fill=(245, 200, 58, 255), outline=INK)
                 d.line(bat + [bat[0]], fill=INK, width=max(2, int(4 * s)))
             elif pose == "villain_card":
-                # White Joker Playing Card with red diamond
                 c_box = [hx_p - 16 * s, hy_p - 58 * s, hx_p + 28 * s, hy_p + 2 * s]
                 d.rounded_rectangle(c_box, radius=int(5 * s), fill=(250, 250, 252, 255), outline=INK, width=max(2, int(4 * s)))
                 d.polygon([(hx_p + 6 * s, hy_p - 42 * s), (hx_p + 18 * s, hy_p - 28 * s), (hx_p + 6 * s, hy_p - 14 * s), (hx_p - 6 * s, hy_p - 28 * s)], fill=(235, 35, 55, 255))
             elif pose == "ally_flashlight":
-                # Flashlight + bright volumetric beam cone
                 d.rectangle([hx_p - 10 * s, hy_p - 14 * s, hx_p + 38 * s, hy_p + 14 * s], fill=(38, 42, 52, 255), outline=INK, width=max(2, int(4 * s)))
                 beam = Image.new("RGBA", (W, H), (0, 0, 0, 0))
                 bd = ImageDraw.Draw(beam)
                 bd.polygon([(hx_p + 36 * s, hy_p - 12 * s), (hx_p + 36 * s, hy_p + 12 * s), (hx_p + 420 * s, hy_p + 165 * s), (hx_p + 420 * s, hy_p - 110 * s)], fill=(255, 240, 155, 88))
                 frame.alpha_composite(beam.filter(ImageFilter.GaussianBlur(radius=6)))
 
-    # 5. Neck
+    # 5. Neck & Head
     neck_col = suit2 if (has_mask_jaw or has_full_mask) else skin
     d.rounded_rectangle([px - 30 * s, py - 285 * s, px + 30 * s, py - 218 * s], radius=int(14 * s), fill=(*neck_col, 255), outline=INK, width=ow)
 
-    # 6. Rounded-Pill Story Arcade Head
     hy = py - 352 * s + math.sin(t * 3.1 - 0.5) * 4 * s
     hx = px
     head_fill = suit2 if (has_mask_jaw or has_full_mask) else skin
@@ -650,6 +690,7 @@ def render_storyboard(plan: dict, out_path: str):
     fonts = load_fonts()
     accent = hex_to_rgb(plan.get("accent_color", "#f5c542"))
     vignette = make_vignette()
+    bg_villain = plan.get("bg_villain", {"name": "VILLAIN LAIR", "type": "warehouse", "sky_top": "#140b24", "sky_bottom": "#2a143d", "accent": "#39ff6a"})
 
     def finalize_panel(img: Image.Image, tag: str, title: str, rain: bool = False) -> Image.Image:
         if rain:
@@ -661,7 +702,7 @@ def render_storyboard(plan: dict, out_path: str):
         d.text((34, 22), f"{tag}  //  {title}", fill=(255, 255, 255, 255), font=fonts["lg"])
         return img.resize((760, 428), Image.LANCZOS)
 
-    # Panel 1: Lead Hero (Batman holding Batarang + rim glow + rain)
+    # Panel 1: Lead Hero on Gotham Rooftop
     p1 = build_scene_background(plan["bg_1"])
     draw_puppet(p1, plan["hero"], accent, 1.0, W * 0.68, H * 0.72, 1.18, mode="hero")
     d1 = ImageDraw.Draw(p1)
@@ -669,21 +710,21 @@ def render_storyboard(plan: dict, out_path: str):
     d1.text((88, 384), str(plan["hero"]["name"])[:14], fill=(255, 255, 255, 255), font=fonts["hero"])
     p1 = finalize_panel(p1, "01 HERO", plan["hero"]["name"], rain=True)
 
-    # Panel 2: Main Villain (Joker arms out holding playing card)
-    p2 = build_scene_background(plan["bg_2"])
-    draw_puppet(p2, plan["villain"], accent, 1.2, W * 0.50, H * 0.74, 1.22, mode="hero")
-    p2 = finalize_panel(p2, "02 VILLAIN", plan["villain"]["name"])
+    # Panel 2: Main Villain in their OWN Canon Lair (e.g., Ace Chemicals, NOT the Batcave!)
+    p2 = build_scene_background(bg_villain)
+    draw_puppet(p2, plan["villain"], hex_to_rgb(bg_villain.get("accent", "#39ff6a")), 1.2, W * 0.50, H * 0.74, 1.22, mode="hero")
+    p2 = finalize_panel(p2, "02 VILLAIN", f"{plan['villain']['name']} @ {bg_villain['name']}")
 
-    # Panel 3: Side Character / Ally (Gordon with lit flashlight + police sirens)
+    # Panel 3: Side Character / Ally on Rooftop with Police Sirens
     p3 = build_scene_background(plan["bg_1"], blur=True, police_lights=True)
     draw_puppet(p3, plan["side_char"], accent, 0.8, W * 0.44, H * 0.74, 1.22, mode="hero")
     p3 = finalize_panel(p3, "03 SIDE CHAR", plan["side_char"]["name"], rain=True)
 
-    # Panel 4: Location 1 (Vibrant Gotham Rooftops + neon + rain)
+    # Panel 4: Location 1 (Gotham Rooftops)
     p4 = build_scene_background(plan["bg_1"])
     p4 = finalize_panel(p4, "04 LOCATION 1", f"{plan['bg_1']['name']} ({plan['bg_1']['type'].upper()})", rain=True)
 
-    # Panel 5: Location 2 (Batcave with lit Batsuit case, Batmobile, dual lighting)
+    # Panel 5: Location 2 (The Batcave)
     p5 = build_scene_background(plan["bg_2"])
     p5 = finalize_panel(p5, "05 LOCATION 2", f"{plan['bg_2']['name']} ({plan['bg_2']['type'].upper()})")
 
@@ -714,9 +755,10 @@ def render_video(plan: dict, out_path: str):
     accent = hex_to_rgb(plan.get("accent_color", "#f5c542"))
     vignette = make_vignette()
     hud = plan["hud"]
+    bg_villain = plan.get("bg_villain", {"name": "VILLAIN LAIR", "type": "warehouse", "sky_top": "#140b24", "sky_bottom": "#2a143d", "accent": "#39ff6a"})
 
     bg1 = build_scene_background(plan["bg_1"])
-    bg2_blur = build_scene_background(plan["bg_2"], blur=True)
+    bg_v_blur = build_scene_background(bg_villain, blur=True)
     card_static = draw_player_card_frame(plan, 8.0, fonts)
 
     ffmpeg = subprocess.Popen(
@@ -738,9 +780,9 @@ def render_video(plan: dict, out_path: str):
             d.text((88, 384), str(plan["hero"]["name"])[:14], fill=(255, 255, 255, 255), font=fonts["hero"])
             d.text((92, 560), str(hud.get("location", "CITY • NIGHT")), fill=(220, 232, 248, 235), font=fonts["md"])
         elif t < 6.5:
-            frame = bg2_blur.copy()
+            frame = bg_v_blur.copy()
             flash = max(0.0, 1.0 - abs(t - 4.7) / 0.16) if 4.54 <= t <= 4.86 else 0.0
-            draw_puppet(frame, plan["villain"], accent, t, W * 0.50, H * 1.32, 2.15 + 0.16 * ((t - 3.5) / 3.0), mode="closeup", flash=flash)
+            draw_puppet(frame, plan["villain"], hex_to_rgb(bg_villain.get("accent", "#39ff6a")), t, W * 0.50, H * 1.32, 2.15 + 0.16 * ((t - 3.5) / 3.0), mode="closeup", flash=flash)
             d = ImageDraw.Draw(frame)
             d.rectangle([38, 34, 465, 96], fill=(10, 14, 24, 230), outline=(130, 175, 230, 235), width=3)
             d.text((62, 50), f"THREAT: {plan['villain']['name']}", fill=(*accent, 255), font=fonts["md"])
@@ -774,7 +816,7 @@ def send_storyboard_to_telegram(img_path: str):
             data={
                 "chat_id": CHAT_ID,
                 "caption": (
-                    f"6-Panel Storyboard V3: {TOPIC}\n"
+                    f"6-Panel Storyboard V4 (Canon Fixed): {TOPIC}\n"
                     "Tap Give Feedback to tweak any panel, or Render 10s Motion Test."
                 ),
                 "reply_markup": json.dumps(keyboard),
@@ -799,7 +841,7 @@ def send_video_to_telegram(video_path: str):
             url,
             data={
                 "chat_id": CHAT_ID,
-                "caption": f"10s Motion Test V3: {TOPIC}\nTap Approve or Give Feedback to tweak it.",
+                "caption": f"10s Motion Test V4: {TOPIC}\nTap Approve or Give Feedback to tweak it.",
                 "reply_markup": json.dumps(keyboard),
             },
             files={"video": vf},
