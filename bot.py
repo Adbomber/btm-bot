@@ -2,8 +2,10 @@ import asyncio
 import io
 import os
 import re
+import time
 import wave
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -19,7 +21,6 @@ GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# Stores the latest draft script and topic per chat
 DRAFT_SCRIPTS = {}
 
 SYSTEM_PROMPT = (
@@ -35,8 +36,20 @@ SYSTEM_PROMPT = (
 VOICE_NAME = "Charon"  # Options: Charon, Puck, Fenrir, Kore, Aoede, Orus
 
 
+def call_with_retry(fn, max_retries: int = 4):
+    """Retry temporary 503/429 Gemini errors with backoff."""
+    delays = [5, 10, 20, 30]
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except genai_errors.APIError as e:
+            if e.code in (429, 500, 503, 504) and attempt < max_retries:
+                time.sleep(delays[attempt])
+                continue
+            raise
+
+
 def chunk_script(text: str, max_chars: int = 900) -> list[str]:
-    """Split script into clean paragraph/sentence chunks for reliable TTS."""
     paragraphs = [p.strip() for p in text.split("\n") if p.strip()]
     chunks = []
     current = ""
@@ -50,7 +63,6 @@ def chunk_script(text: str, max_chars: int = 900) -> list[str]:
             if len(para) <= max_chars:
                 current = para
             else:
-                # Split long paragraphs by sentence
                 sentences = re.split(r"(?<=[.!?])\s+", para)
                 current = ""
                 for s in sentences:
@@ -69,7 +81,7 @@ def pcm_to_wav_bytes(pcm_data: bytes, filename: str, sample_rate: int = 24000) -
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
-        wf.setsampwidth(2)  # 16-bit PCM
+        wf.setsampwidth(2)
         wf.setframerate(sample_rate)
         wf.writeframes(pcm_data)
     buf.seek(0)
@@ -78,35 +90,41 @@ def pcm_to_wav_bytes(pcm_data: bytes, filename: str, sample_rate: int = 24000) -
 
 
 def generate_script_sync(topic: str) -> str:
-    response = client.models.generate_content(
-        model="gemini-helium",
-        contents=(
-            f"Write a complete 10-minute (1,500-1,700 word) Behind the Mask script about: {topic}"
-        ),
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            max_output_tokens=4096,
-        ),
-    )
-    return response.text.strip()
+    def _call():
+        response = client.models.generate_content(
+            model="gemini-helium",
+            contents=(
+                f"Write a complete 10-minute (1,500-1,700 word) Behind the Mask script about: {topic}"
+            ),
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                max_output_tokens=4096,
+            ),
+        )
+        return response.text.strip()
+
+    return call_with_retry(_call)
 
 
 def generate_tts_chunk_sync(text_chunk: str) -> bytes:
-    tts_response = client.models.generate_content(
-        model="gemini-3.8-flash-tts",
-        contents=text_chunk,
-        config=types.GenerateContentConfig(
-            response_modalities=["AUDIO"],
-            speech_config=types.SpeechConfig(
-                voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                        voice_name=VOICE_NAME
+    def _call():
+        tts_response = client.models.generate_content(
+            model="gemini-3.8-flash-tts",
+            contents=text_chunk,
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                            voice_name=VOICE_NAME
+                        )
                     )
-                )
+                ),
             ),
-        ),
-    )
-    return tts_response.candidates[0].content.parts[0].inline_data.data
+        )
+        return tts_response.candidates[0].content.parts[0].inline_data.data
+
+    return call_with_retry(_call)
 
 
 async def handle_topic(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -116,7 +134,12 @@ async def handle_topic(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"Writing full 10-minute script for: {topic}..."
     )
 
-    script = await asyncio.to_thread(generate_script_sync, topic)
+    try:
+        script = await asyncio.to_thread(generate_script_sync, topic)
+    except Exception as e:
+        await status.edit_text(f"Error generating script: {e}\n\nTry sending the topic again in a minute.")
+        return
+
     word_count = len(script.split())
     est_minutes = round(word_count / 155, 1)
 
@@ -127,7 +150,6 @@ async def handle_topic(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "script": script,
     }
 
-    # Send full script as a .txt file
     txt_file = io.BytesIO(script.encode("utf-8"))
     txt_file.name = f"{safe_name}_script.txt"
 
@@ -172,31 +194,33 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         all_pcm = bytearray()
-        # Small 0.35s silence gap between chunks so transitions sound natural
         silence_gap = b"\x00" * int(24000 * 2 * 0.35)
 
-        for i, chunk in enumerate(chunks, start=1):
-            pcm_bytes = await asyncio.to_thread(generate_tts_chunk_sync, chunk)
-            all_pcm.extend(pcm_bytes)
-            if i < len(chunks):
-                all_pcm.extend(silence_gap)
+        try:
+            for i, chunk in enumerate(chunks, start=1):
+                pcm_bytes = await asyncio.to_thread(generate_tts_chunk_sync, chunk)
+                all_pcm.extend(pcm_bytes)
+                if i < len(chunks):
+                    all_pcm.extend(silence_gap)
 
-            if i % 2 == 0 or i == len(chunks):
-                await status.edit_text(
-                    f"Generating voiceover ({i}/{len(chunks)} chunks)..."
-                )
+                if i % 2 == 0 or i == len(chunks):
+                    await status.edit_text(
+                        f"Generating voiceover ({i}/{len(chunks)} chunks)..."
+                    )
 
-        await status.edit_text("Stitching & uploading full audio file...")
-        wav_file = pcm_to_wav_bytes(bytes(all_pcm), f"{safe_name}_voiceover.wav")
+            await status.edit_text("Stitching & uploading full audio file...")
+            wav_file = pcm_to_wav_bytes(bytes(all_pcm), f"{safe_name}_voiceover.wav")
 
-        await context.bot.send_audio(
-            chat_id=chat_id,
-            audio=wav_file,
-            title=f"Behind The Mask - {topic}",
-            write_timeout=180,
-            read_timeout=180,
-        )
-        await status.delete()
+            await context.bot.send_audio(
+                chat_id=chat_id,
+                audio=wav_file,
+                title=f"Behind The Mask - {topic}",
+                write_timeout=180,
+                read_timeout=180,
+            )
+            await status.delete()
+        except Exception as e:
+            await status.edit_text(f"Error generating voiceover: {e}\n\nTap Approve again in a minute to retry.")
 
 
 def main():
