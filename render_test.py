@@ -31,7 +31,7 @@ def get_visual_plan(topic: str, feedback: str) -> dict:
         '"char_scale": 0.72}'
     )
     resp = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt,
         config=types.GenerateContentConfig(response_mime_type="application/json"),
     )
@@ -77,14 +77,12 @@ def build_background(sky_top: str, sky_bottom: str) -> Image.Image:
     bg = Image.fromarray(np.repeat(grad, W, axis=1)).convert("RGBA")
 
     draw = ImageDraw.Draw(bg)
-    # Flat-vector city skyline silhouette
     rng = np.random.default_rng(42)
     x = 0
     while x < W:
         bw = int(rng.integers(70, 170))
         bh = int(rng.integers(180, 520))
         draw.rectangle([x, H - bh, x + bw, H], fill=(12, 14, 24, 255))
-        # Lit windows
         for wy in range(H - bh + 20, H - 30, 36):
             for wx in range(x + 14, x + bw - 18, 28):
                 if rng.random() > 0.65:
