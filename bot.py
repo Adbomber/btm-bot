@@ -14,6 +14,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
+    CommandHandler,
     ContextTypes,
     MessageHandler,
     filters,
@@ -31,6 +32,7 @@ client = genai.Client(
 
 DRAFT_SCRIPTS = {}
 AWAITING_FEEDBACK = {}  # chat_id -> topic
+LEARNED_STYLE = {}      # chat_id -> list of learned style notes from references/feedback
 
 SYSTEM_PROMPT = (
     "You write gripping, high-retention, second-person comic lore scripts for the "
@@ -55,6 +57,33 @@ def call_with_retry(fn, max_retries: int = 4):
                 time.sleep(delays[attempt])
                 continue
             raise
+
+
+def build_combined_feedback(chat_id: int, extra_feedback: str = "") -> str:
+    notes = list(LEARNED_STYLE.get(chat_id, []))
+    if extra_feedback.strip():
+        notes.append(f"Latest user tweak: {extra_feedback.strip()}")
+    return " | ".join(notes)[-900:]
+
+
+def analyze_reference_image_sync(img_bytes: bytes, caption: str) -> str:
+    def _call():
+        prompt = (
+            "Analyze this Story Arcade / 2.5D comic video reference screenshot. "
+            "Extract a concise, actionable visual style guide (max 60 words) covering: "
+            "exact color palette (hex codes), lighting/mood, HUD style/placement, and character framing. "
+            f"User note: {caption or 'Match this visual style closely.'}"
+        )
+        resp = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=[
+                types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"),
+                prompt,
+            ],
+        )
+        return resp.text.strip()
+
+    return call_with_retry(_call, max_retries=2)
 
 
 def trigger_github_render_sync(chat_id: int, topic: str, feedback: str = ""):
@@ -127,7 +156,7 @@ def pcm_to_wav_bytes(pcm_data: bytes, filename: str, sample_rate: int = 24000) -
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
-        wf.setsampwidth(2)  # 16-bit PCM
+        wf.setsampwidth(2)
         wf.setframerate(sample_rate)
         wf.writeframes(pcm_data)
     buf.seek(0)
@@ -183,25 +212,76 @@ def generate_tts_chunk_sync(text_chunk: str) -> bytes:
     return call_with_retry(_call)
 
 
+async def handle_quick_visual(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Usage: /v Batman  -> skips script and renders 10s visual test immediately."""
+    chat_id = update.effective_chat.id
+    topic = " ".join(context.args).strip()
+    if not topic:
+        await update.message.reply_text("Send a character after /v, like:\n/v Batman\n/v Venom")
+        return
+
+    DRAFT_SCRIPTS[chat_id] = {"topic": topic, "safe_name": topic[:40], "script": ""}
+    combined = build_combined_feedback(chat_id)
+    status = await update.message.reply_text(
+        f"Skipping script—rendering 10s 2.5D visual test for '{topic}' now (~1 min)..."
+    )
+    try:
+        await asyncio.to_thread(trigger_github_render_sync, chat_id, topic, combined)
+    except Exception as e:
+        await status.edit_text(f"Failed to start render: {e}")
+
+
+async def handle_clear_style(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Usage: /resetstyle -> clears learned reference styles."""
+    LEARNED_STYLE.pop(update.effective_chat.id, None)
+    await update.message.reply_text("Cleared all learned reference styles.")
+
+
+async def handle_reference_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Send any Story Arcade screenshot to teach the bot that visual style."""
+    chat_id = update.effective_chat.id
+    caption = (update.message.caption or "").strip()
+    status = await update.message.reply_text("Studying your reference screenshot...")
+
+    try:
+        photo_file = await update.message.photo[-1].get_file()
+        img_bytes = bytes(await photo_file.download_as_bytearray())
+        style_note = await asyncio.to_thread(analyze_reference_image_sync, img_bytes, caption)
+
+        LEARNED_STYLE.setdefault(chat_id, []).append(style_note)
+        # Keep the 3 most recent style learnings
+        LEARNED_STYLE[chat_id] = LEARNED_STYLE[chat_id][-3:]
+
+        await status.edit_text(
+            f"Learned from your reference:\n\n{style_note}\n\n"
+            "Now send /v Batman (or any character) to test it right away, or /resetstyle to clear."
+        )
+    except Exception as e:
+        await status.edit_text(f"Error learning from reference: {e}")
+
+
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip()
     chat_id = update.effective_chat.id
 
     if chat_id in AWAITING_FEEDBACK:
         topic = AWAITING_FEEDBACK.pop(chat_id)
+        LEARNED_STYLE.setdefault(chat_id, []).append(text)
+        LEARNED_STYLE[chat_id] = LEARNED_STYLE[chat_id][-3:]
+        combined = build_combined_feedback(chat_id)
+
         status = await update.message.reply_text(
-            f"Sending your feedback to GitHub Actions for '{topic}'...\n"
-            "New 10s visual test will drop here in ~1-2 minutes."
+            f"Saved your feedback and re-rendering 10s visual test for '{topic}' (~1 min)..."
         )
         try:
-            await asyncio.to_thread(trigger_github_render_sync, chat_id, topic, text)
+            await asyncio.to_thread(trigger_github_render_sync, chat_id, topic, combined)
         except Exception as e:
             await status.edit_text(f"Failed to start render: {e}")
         return
 
     topic = text
     status = await update.message.reply_text(
-        f"Writing full 10-minute script for: {topic}..."
+        f"Writing full 10-minute script for: {topic}...\n(Tip: use /v {topic} to skip the script and test visuals only)"
     )
 
     try:
@@ -256,15 +336,15 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if query.data == "render_test":
         draft = DRAFT_SCRIPTS.get(chat_id)
         if not draft:
-            await query.message.reply_text("No active topic found—send a character/topic first.")
+            await query.message.reply_text("No active topic found—send /v Batman to render right away.")
             return
 
+        combined = build_combined_feedback(chat_id)
         status = await query.message.reply_text(
-            f"Starting 10s Story Arcade visual test for '{draft['topic']}'...\n"
-            "GitHub Actions is rendering it now (~1-2 minutes)."
+            f"Starting 10s Story Arcade visual test for '{draft['topic']}' (~1 min)..."
         )
         try:
-            await asyncio.to_thread(trigger_github_render_sync, chat_id, draft["topic"], "")
+            await asyncio.to_thread(trigger_github_render_sync, chat_id, draft["topic"], combined)
         except Exception as e:
             await status.edit_text(f"Failed to start render: {e}")
         return
@@ -277,17 +357,17 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if query.data == "visual_feedback":
         draft = DRAFT_SCRIPTS.get(chat_id)
-        topic = draft["topic"] if draft else "Current Video"
+        topic = draft["topic"] if draft else "Batman"
         AWAITING_FEEDBACK[chat_id] = topic
         await query.message.reply_text(
-            "Reply with what you want changed (e.g., 'make the character bigger, red sky, change stamp to LEVEL 1') and I'll render a new 10s test."
+            "Reply with what you want changed (or send a reference screenshot!) and I'll learn it and re-render."
         )
         return
 
     if query.data == "approve":
         draft = DRAFT_SCRIPTS.get(chat_id)
-        if not draft:
-            await query.message.reply_text("No script found—send a topic first.")
+        if not draft or not draft.get("script"):
+            await query.message.reply_text("No script found—send a topic (without /v) first.")
             return
 
         script = draft["script"]
@@ -336,6 +416,9 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     app = Application.builder().token(TELEGRAM_TOKEN).build()
+    app.add_handler(CommandHandler("v", handle_quick_visual))
+    app.add_handler(CommandHandler("resetstyle", handle_clear_style))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_reference_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(CallbackQueryHandler(handle_button))
     print("Bot is running...")
