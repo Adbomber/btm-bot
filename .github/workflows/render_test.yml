@@ -20,7 +20,8 @@ jobs:
           python-version: "3.11"
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: pip install google-genai pillow numpy requests
+      - name: Install Python Packages
+        run: pip install google-genai pillow numpy requests rembg onnxruntime
       - name: Render & Send to Telegram
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
