@@ -2,6 +2,7 @@ import io
 import json
 import os
 import subprocess
+import urllib.parse
 import numpy as np
 import requests
 from google import genai
@@ -18,6 +19,11 @@ client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1be
 
 W, H, FPS, DURATION = 1920, 1080, 30, 10
 TOTAL_FRAMES = FPS * DURATION
+
+
+def send_telegram_error(msg: str):
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    requests.post(url, data={"chat_id": CHAT_ID, "text": f"Render error: {msg}"}, timeout=20)
 
 
 def get_visual_plan(topic: str, feedback: str) -> dict:
@@ -43,23 +49,20 @@ def generate_cutout(character_prompt: str) -> Image.Image:
         "Flat 2D vector comic illustration, thick clean black ink outlines, "
         "cel-shaded flat colors with 2-tone shadows, bold readable silhouette, "
         "centered upper-body action pose, isolated on a pure flat solid bright chroma green "
-        "background (#00FF00), no background scenery, no text, no shadows on background. "
+        "background #00FF00, no background scenery, no text, no shadows on background. "
         f"Subject: {character_prompt}"
     )
-    resp = client.models.generate_content(
-        model="gemini-nano-banana-3",
-        contents=style_lock,
-        config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-    )
-    img_bytes = next(
-        p.inline_data.data for p in resp.candidates[0].content.parts if p.inline_data
-    )
-    img = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
+    encoded = urllib.parse.quote(style_lock)
+    url = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&nologo=true&model=flux"
+    resp = requests.get(url, timeout=90)
+    resp.raise_for_status()
+
+    img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
 
     # Clean chroma-green key removal
     arr = np.array(img)
     r, g, b, a = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
-    green_mask = (g > 140) & (g > r * 1.25) & (g > b * 1.25)
+    green_mask = (g > 130) & (g > r * 1.2) & (g > b * 1.2)
     arr[green_mask, 3] = 0
     return Image.fromarray(arr)
 
@@ -179,7 +182,11 @@ def send_to_telegram(video_path: str):
 
 
 if __name__ == "__main__":
-    cfg = get_visual_plan(TOPIC, FEEDBACK)
-    cutout = generate_cutout(cfg["character_prompt"])
-    render_video(cfg, cutout, "test_10s.mp4")
-    send_to_telegram("test_10s.mp4")
+    try:
+        cfg = get_visual_plan(TOPIC, FEEDBACK)
+        cutout = generate_cutout(cfg["character_prompt"])
+        render_video(cfg, cutout, "test_10s.mp4")
+        send_to_telegram("test_10s.mp4")
+    except Exception as e:
+        send_telegram_error(str(e))
+        raise
