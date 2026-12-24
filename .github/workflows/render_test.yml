@@ -9,6 +9,9 @@ on:
       feedback:
         required: false
         default: ""
+      mode:
+        required: false
+        default: "storyboard"
 
 jobs:
   render:
@@ -21,7 +24,7 @@ jobs:
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install Python Packages
-        run: pip install google-genai pillow numpy requests rembg onnxruntime
+        run: pip install google-genai pillow numpy requests
       - name: Render & Send to Telegram
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -29,4 +32,5 @@ jobs:
           CHAT_ID: ${{ github.event.inputs.chat_id }}
           TOPIC: ${{ github.event.inputs.topic }}
           FEEDBACK: ${{ github.event.inputs.feedback }}
+          MODE: ${{ github.event.inputs.mode }}
         run: python render_test.py
