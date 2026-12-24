@@ -86,25 +86,15 @@ def analyze_reference_image_sync(img_bytes: bytes, caption: str) -> str:
     return call_with_retry(_call, max_retries=2)
 
 
-def trigger_github_render_sync(chat_id: int, topic: str, feedback: str = "", mode: str = "storyboard"):
+def trigger_github_workflow_sync(workflow_file: str, inputs: dict):
     if not GITHUB_TOKEN or not GITHUB_REPO:
         raise RuntimeError("Missing GITHUB_TOKEN or GITHUB_REPO in Railway Variables.")
 
     url = (
         f"https://api.github.com/repos/{GITHUB_REPO}"
-        "/actions/workflows/render_test.yml/dispatches"
+        f"/actions/workflows/{workflow_file}/dispatches"
     )
-    payload = json.dumps(
-        {
-            "ref": "main",
-            "inputs": {
-                "chat_id": str(chat_id),
-                "topic": topic,
-                "feedback": feedback,
-                "mode": mode,
-            },
-        }
-    ).encode("utf-8")
+    payload = json.dumps({"ref": "main", "inputs": inputs}).encode("utf-8")
 
     req = urllib.request.Request(
         url,
@@ -123,6 +113,25 @@ def trigger_github_render_sync(chat_id: int, topic: str, feedback: str = "", mod
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="ignore")
         raise RuntimeError(f"GitHub API {e.code}: {detail}")
+
+
+def trigger_github_render_sync(chat_id: int, topic: str, feedback: str = "", mode: str = "storyboard"):
+    return trigger_github_workflow_sync(
+        "render_test.yml",
+        {"chat_id": str(chat_id), "topic": topic, "feedback": feedback, "mode": mode},
+    )
+
+
+def trigger_full_render_sync(chat_id: int, topic: str, script_text: str, feedback: str = ""):
+    return trigger_github_workflow_sync(
+        "render_full.yml",
+        {
+            "chat_id": str(chat_id),
+            "topic": topic,
+            "feedback": feedback,
+            "script_text": script_text[:45000],
+        },
+    )
 
 
 def chunk_script(text: str, max_chars: int = 900) -> list[str]:
@@ -203,7 +212,6 @@ def generate_tts_chunk_sync(text_chunk: str) -> bytes:
 
 
 async def handle_storyboard_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Usage: /sb Batman -> instant 6-panel visual storyboard."""
     chat_id = update.effective_chat.id
     topic = " ".join(context.args).strip()
     if not topic:
@@ -213,7 +221,7 @@ async def handle_storyboard_cmd(update: Update, context: ContextTypes.DEFAULT_TY
     DRAFT_SCRIPTS[chat_id] = {"topic": topic, "safe_name": topic[:40], "script": ""}
     combined = build_combined_feedback(chat_id)
     status = await update.message.reply_text(
-        f"Building 6-panel Storyboard for '{topic}' (Hero, Villain, Side Char, 2 Locations, HUD) (~25 sec)..."
+        f"Building 6-panel Storyboard for '{topic}' (~25 sec)..."
     )
     try:
         await asyncio.to_thread(trigger_github_render_sync, chat_id, topic, combined, "storyboard")
@@ -222,7 +230,6 @@ async def handle_storyboard_cmd(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def handle_quick_visual(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Usage: /v Batman -> instant 10s motion test."""
     chat_id = update.effective_chat.id
     topic = " ".join(context.args).strip()
     if not topic:
@@ -287,7 +294,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     topic = text
     status = await update.message.reply_text(
-        f"Writing full 10-minute script for: {topic}...\n(Tip: use /sb {topic} to skip the script and get a 6-panel storyboard)"
+        f"Writing full 10-minute script for: {topic}...\n(Tip: use /sb {topic} for storyboard only, or /v {topic} for 10s test)"
     )
 
     try:
@@ -306,12 +313,15 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     buttons = [
         [
-            InlineKeyboardButton("Make Full Voiceover", callback_data="approve"),
-            InlineKeyboardButton("Redo Script", callback_data="redo"),
+            InlineKeyboardButton("Render Full 10-Min Video", callback_data="render_full"),
         ],
         [
             InlineKeyboardButton("Generate Storyboard", callback_data="render_storyboard"),
             InlineKeyboardButton("Render 10s Motion", callback_data="render_test"),
+        ],
+        [
+            InlineKeyboardButton("Voiceover Only", callback_data="approve"),
+            InlineKeyboardButton("Redo Script", callback_data="redo"),
         ],
     ]
 
@@ -333,6 +343,24 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.message.reply_text("Send the topic again with any tweaks you want.")
         return
 
+    if query.data == "render_full":
+        draft = DRAFT_SCRIPTS.get(chat_id)
+        if not draft or not draft.get("script"):
+            await query.message.reply_text("No script found—send a character/topic (without /v or /sb) first.")
+            return
+        combined = build_combined_feedback(chat_id)
+        status = await query.message.reply_text(
+            f"Starting FULL 10-minute render for '{draft['topic']}' on GitHub Actions!\n"
+            "I'll text you progress updates and drop the MP4 download link here in ~8-10 minutes."
+        )
+        try:
+            await asyncio.to_thread(
+                trigger_full_render_sync, chat_id, draft["topic"], draft["script"], combined
+            )
+        except Exception as e:
+            await status.edit_text(f"Failed to start full render: {e}")
+        return
+
     if query.data in ("render_storyboard", "render_test"):
         draft = DRAFT_SCRIPTS.get(chat_id)
         if not draft:
@@ -349,7 +377,9 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if query.data == "approve_visuals":
-        await query.message.reply_text("Visuals locked in! Ready to wire into full episode rendering.")
+        await query.message.reply_text(
+            "Visuals locked in! Send your character/topic (without /v or /sb) and tap 'Render Full 10-Min Video'."
+        )
         return
 
     if query.data in ("storyboard_feedback", "visual_feedback"):
@@ -390,14 +420,14 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 audio=wav_file,
                 title=f"Behind The Mask - {topic}",
                 reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("Generate Storyboard", callback_data="render_storyboard")]]
+                    [[InlineKeyboardButton("Render Full 10-Min Video", callback_data="render_full")]]
                 ),
                 write_timeout=180,
                 read_timeout=180,
             )
             await status.delete()
         except Exception as e:
-            await status.edit_text(f"Error generating voiceover: {e}\n\nTap Make Full Voiceover again in a minute.")
+            await status.edit_text(f"Error generating voiceover: {e}\n\nTap Voiceover Only again in a minute.")
 
 
 def main():
