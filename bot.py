@@ -127,7 +127,7 @@ def pcm_to_wav_bytes(pcm_data: bytes, filename: str, sample_rate: int = 24000) -
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
-        wf.setsampwidth(2)
+        wf.setsampwidth(2)  # 16-bit PCM
         wf.setframerate(sample_rate)
         wf.writeframes(pcm_data)
     buf.seek(0)
@@ -136,7 +136,7 @@ def pcm_to_wav_bytes(pcm_data: bytes, filename: str, sample_rate: int = 24000) -
 
 
 def generate_script_sync(topic: str) -> str:
-    models_to_try = ["gemini-helium", "gemini-2.5-flash"]
+    models_to_try = ["gemini-helium", "gemini-3.5-flash-lite"]
     last_error = None
 
     for model_name in models_to_try:
@@ -187,7 +187,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip()
     chat_id = update.effective_chat.id
 
-    # If waiting for visual feedback, re-trigger the 10s render with the user's notes
     if chat_id in AWAITING_FEEDBACK:
         topic = AWAITING_FEEDBACK.pop(chat_id)
         status = await update.message.reply_text(
@@ -200,7 +199,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await status.edit_text(f"Failed to start render: {e}")
         return
 
-    # Otherwise, treat as a new script topic
     topic = text
     status = await update.message.reply_text(
         f"Writing full 10-minute script for: {topic}..."
