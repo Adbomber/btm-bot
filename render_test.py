@@ -49,22 +49,25 @@ def get_episode_plan(topic: str, feedback: str) -> dict:
         '    "name": "BATMAN", "role": "PLAYER 1", "suit_primary": "#2f3644", "suit_secondary": "#161a24",\n'
         '    "skin_color": "#e4bca0", "eye_color": "#ffffff", "belt_color": "#e5b535", "hair_color": "#111111",\n'
         '    "has_cape": true, "has_ears": true, "has_mask_jaw": true, "has_full_mask": false,\n'
-        '    "has_teeth": false, "has_hair": false, "has_glasses": false, "has_gauntlet_fins": true\n'
+        '    "has_teeth": false, "has_hair": false, "has_glasses": false, "has_gauntlet_fins": true,\n'
+        '    "is_ally": false, "is_villain": false\n'
         "  },\n"
         '  "villain": {\n'
         '    "name": "THE JOKER", "role": "BOSS THREAT", "suit_primary": "#5a2a82", "suit_secondary": "#34164d",\n'
         '    "skin_color": "#f0f2f0", "eye_color": "#d8ff3b", "belt_color": "#e87a24", "hair_color": "#26c44b",\n'
         '    "has_cape": false, "has_ears": false, "has_mask_jaw": false, "has_full_mask": false,\n'
-        '    "has_teeth": true, "has_hair": true, "has_glasses": false, "has_gauntlet_fins": false\n'
+        '    "has_teeth": true, "has_hair": true, "has_glasses": false, "has_gauntlet_fins": false,\n'
+        '    "is_ally": false, "is_villain": true\n'
         "  },\n"
         '  "side_char": {\n'
-        '    "name": "COMM. GORDON", "role": "ALLY // NPC", "suit_primary": "#8c7456", "suit_secondary": "#5c4a35",\n'
-        '    "skin_color": "#e6bca0", "eye_color": "#ffffff", "belt_color": "#3d2f22", "hair_color": "#b8b4aa",\n'
+        '    "name": "COMM. GORDON", "role": "ALLY // NPC", "suit_primary": "#967d5c", "suit_secondary": "#665239",\n'
+        '    "skin_color": "#e6bca0", "eye_color": "#ffffff", "belt_color": "#3d2f22", "hair_color": "#c8c4ba",\n'
         '    "has_cape": false, "has_ears": false, "has_mask_jaw": false, "has_full_mask": false,\n'
-        '    "has_teeth": false, "has_hair": true, "has_glasses": true, "has_gauntlet_fins": false\n'
+        '    "has_teeth": false, "has_hair": true, "has_glasses": true, "has_gauntlet_fins": false,\n'
+        '    "is_ally": true, "is_villain": false\n'
         "  },\n"
         '  "bg_1": {"name": "GOTHAM ROOFTOPS", "type": "city", "sky_top": "#070b18", "sky_bottom": "#1c2645", "accent": "#f5c542"},\n'
-        '  "bg_2": {"name": "THE BATCAVE", "type": "cave", "sky_top": "#080a12", "sky_bottom": "#192233", "accent": "#40c4ff"},\n'
+        '  "bg_2": {"name": "THE BATCAVE", "type": "cave", "sky_top": "#080b14", "sky_bottom": "#152036", "accent": "#38c6ff"},\n'
         '  "hud": {\n'
         '    "location": "GOTHAM • NIGHT", "stage_badge": "STAGE • GOTHAM", "status_text": "WATCHING",\n'
         '    "card_type": "VIGILANTE", "card_origin": "CRIME ALLEY", "card_alias": "BRUCE WAYNE",\n'
@@ -91,10 +94,11 @@ def load_fonts():
             "lg": ImageFont.truetype(mono, 38),
             "md": ImageFont.truetype(mono, 28),
             "sm": ImageFont.truetype(mono, 22),
+            "xs": ImageFont.truetype(mono, 16),
         }
     except Exception:
         d = ImageFont.load_default()
-        return {"hero": d, "xl": d, "lg": d, "md": d, "sm": d}
+        return {"hero": d, "xl": d, "lg": d, "md": d, "sm": d, "xs": d}
 
 
 def make_vignette() -> Image.Image:
@@ -102,7 +106,7 @@ def make_vignette() -> Image.Image:
     nx = (xx - W / 2) / (W / 2)
     ny = (yy - H / 2) / (H / 2)
     dist = np.sqrt(nx * nx + ny * ny)
-    alpha = np.clip((dist - 0.52) / 0.85, 0.0, 1.0) ** 1.6 * 190
+    alpha = np.clip((dist - 0.50) / 0.85, 0.0, 1.0) ** 1.5 * 195
     arr = np.zeros((H, W, 4), dtype=np.uint8)
     arr[:, :, 3] = alpha.astype(np.uint8)
     return Image.fromarray(arr, mode="RGBA")
@@ -111,7 +115,7 @@ def make_vignette() -> Image.Image:
 def build_scene_background(bg_cfg: dict, parallax_px: int = 0, blur: bool = False) -> Image.Image:
     btype = str(bg_cfg.get("type", "city")).lower()
     top = np.array(hex_to_rgb(bg_cfg.get("sky_top", "#070b18"), (7, 11, 24)), dtype=np.float32)
-    bot = np.array(hex_to_rgb(bg_cfg.get("sky_bottom", "#19223d"), (25, 34, 61)), dtype=np.float32)
+    bot = np.array(hex_to_rgb(bg_cfg.get("sky_bottom", "#1c2645"), (28, 38, 69)), dtype=np.float32)
     accent = hex_to_rgb(bg_cfg.get("accent", "#f5c542"))
 
     t_arr = np.linspace(0, 1, H)[:, None, None]
@@ -120,39 +124,101 @@ def build_scene_background(bg_cfg: dict, parallax_px: int = 0, blur: bool = Fals
     d = ImageDraw.Draw(img)
 
     if btype == "cave":
-        # Jagged stalactites + glowing computer monitors + dark rock ledges
+        # 1. Layered cave depth walls & jagged stalactites
         rng = np.random.default_rng(19)
-        for i in range(0, W + 120, 110):
-            sh = int(rng.integers(90, 260))
-            d.polygon([(i - 40, 0), (i + 70, 0), (i + 15, sh)], fill=(12, 15, 24, 255), outline=INK)
-        # Cave rock walls on sides
-        d.polygon([(0, 0), (260, 0), (190, H), (0, H)], fill=(10, 13, 20, 255), outline=INK)
-        d.polygon([(W, 0), (W - 260, 0), (W - 190, H), (W, H)], fill=(10, 13, 20, 255), outline=INK)
-        # Glowing mega-computer screens in background
-        for sx, sy, sw, sh in [(520, 280, 380, 230), (930, 240, 440, 270), (1400, 310, 280, 200)]:
-            d.rectangle([sx, sy, sx + sw, sy + sh], fill=(14, 26, 44, 255), outline=(*accent, 230), width=4)
-            for ly in range(sy + 24, sy + sh - 20, 26):
-                d.line([sx + 20, ly, sx + sw - 30, ly], fill=(*accent, 115), width=3)
-        # Steel catwalk floor
-        d.rectangle([0, H - 180, W, H], fill=(16, 20, 30, 255), outline=INK, width=5)
-        d.line([0, H - 180, W, H - 180], fill=(*accent, 210), width=4)
+        for i in range(-60, W + 120, 95):
+            sh = int(rng.integers(110, 290))
+            d.polygon([(i - 45, 0), (i + 65, 0), (i + 10, sh)], fill=(12, 16, 26, 255), outline=INK)
+            d.polygon([(i + 10, 0), (i + 65, 0), (i + 10, sh)], fill=(18, 24, 38, 255))
+
+        # Rocky side caverns
+        d.polygon([(0, 0), (310, 0), (240, 420), (280, H), (0, H)], fill=(11, 14, 22, 255), outline=INK)
+        d.polygon([(W, 0), (W - 310, 0), (W - 240, 420), (W - 280, H), (W, H)], fill=(11, 14, 22, 255), outline=INK)
+
+        # Hanging bat silhouettes on ceiling
+        for bx, by in [(420, 145), (510, 115), (1440, 130), (1560, 165)]:
+            d.polygon([(bx, by), (bx - 22, by + 18), (bx - 8, by + 10), (bx, by + 26), (bx + 8, by + 10), (bx + 22, by + 18)], fill=(6, 8, 12, 255))
+
+        # 2. Overhead volumetric spotlight cones
+        lights = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ld = ImageDraw.Draw(lights)
+        for lx in (420, 960, 1520):
+            ld.polygon([(lx - 35, 0), (lx + 35, 0), (lx + 240, H - 160), (lx - 240, H - 160)], fill=(*accent, 22))
+        img.alpha_composite(lights)
+
+        # 3. Glass Batsuit / Armor Display Case (left side)
+        cx1, cy1, cx2, cy2 = 270, 310, 470, H - 190
+        d.rectangle([cx1, cy1, cx2, cy2], fill=(20, 36, 56, 170), outline=(*accent, 230), width=5)
+        d.rectangle([cx1 - 14, cy1 - 28, cx2 + 14, cy1], fill=(24, 30, 42, 255), outline=INK, width=4)
+        d.rectangle([cx1 - 14, cy2, cx2 + 14, cy2 + 30], fill=(24, 30, 42, 255), outline=INK, width=4)
+        # Silhouette inside display case
+        scx = (cx1 + cx2) // 2
+        d.ellipse([scx - 28, cy1 + 55, scx + 28, cy1 + 115], fill=(10, 14, 22, 210))
+        d.polygon([(scx - 52, cy1 + 120), (scx + 52, cy1 + 120), (scx + 38, cy1 + 290), (scx - 38, cy1 + 290)], fill=(10, 14, 22, 210))
+        # Glass diagonal reflection streak
+        d.line([(cx1 + 25, cy1 + 20), (cx2 - 35, cy1 + 180)], fill=(210, 240, 255, 65), width=14)
+
+        # 4. Giant Multi-Screen Batcomputer Console (center-right)
+        # Main center screen (radar + city map)
+        mx1, my1, mx2, my2 = 600, 230, 1280, 640
+        d.rounded_rectangle([mx1, my1, mx2, my2], radius=14, fill=(10, 22, 38, 255), outline=(*accent, 255), width=6)
+        # Map grid inside screen
+        for gx in range(mx1 + 40, mx2, 60):
+            d.line([(gx, my1 + 12), (gx, my2 - 12)], fill=(*accent, 45), width=2)
+        for gy in range(my1 + 40, my2, 60):
+            d.line([(mx1 + 12, gy), (mx2 - 12, gy)], fill=(*accent, 45), width=2)
+        # Radar rings & blinking red crime ping
+        rcx, rcy = (mx1 + mx2) // 2, (my1 + my2) // 2
+        for rr in (70, 130, 180):
+            d.ellipse([rcx - rr, rcy - rr, rcx + rr, rcy + rr], outline=(*accent, 140), width=3)
+        d.ellipse([rcx + 55, rcy - 65, rcx + 85, rcy - 35], fill=(255, 60, 60, 240), outline=(255, 220, 220, 255), width=3)
+
+        # Side angled telemetry monitor (right)
+        rx1, ry1, rx2, ry2 = 1315, 290, 1650, 600
+        d.rounded_rectangle([rx1, ry1, rx2, ry2], radius=12, fill=(10, 22, 38, 255), outline=(*accent, 230), width=5)
+        # Glowing waveform bars
+        for i, bx in enumerate(range(rx1 + 30, rx2 - 30, 26)):
+            bh = int(40 + abs(math.sin(i * 0.9)) * 140)
+            d.rectangle([bx, ry2 - 40 - bh, bx + 16, ry2 - 40], fill=(*accent, 190))
+
+        # Keyboard desk console below screens
+        d.polygon([(560, 650), (1680, 650), (1740, 790), (500, 790)], fill=(20, 26, 38, 255), outline=INK)
+        d.line([(560, 650), (1680, 650)], fill=(*accent, 200), width=4)
+        for kx in range(620, 1600, 52):
+            d.rectangle([kx, 680, kx + 32, 705], fill=(*accent, 140))
+
+        # 5. Foreground Steel Catwalk & Safety Railing
+        d.rectangle([0, H - 165, W, H], fill=(16, 20, 30, 255), outline=INK, width=5)
+        d.line([0, H - 165, W, H - 165], fill=(*accent, 220), width=4)
+        for rx in range(0, W, 120):
+            d.line([(rx, H - 165), (rx - 45, H)], fill=(8, 10, 16, 255), width=4)
 
     elif btype == "alley":
-        # Brick walls closing in on both sides + glowing streetlight + wet road
-        d.polygon([(0, 0), (480, 120), (480, H - 160), (0, H)], fill=(22, 18, 28, 255), outline=INK)
-        d.polygon([(W, 0), (W - 480, 120), (W - 480, H - 160), (W, H)], fill=(18, 16, 25, 255), outline=INK)
-        # Warm glowing streetlamp
-        lx, ly = 450, 210
-        for r, a in [(220, 26), (130, 50), (65, 95)]:
-            d.ellipse([lx - r, ly - r, lx + r, ly + r], fill=(*accent, a))
-        d.rectangle([lx - 10, ly, lx + 10, H - 120], fill=(14, 16, 22, 255), outline=INK)
+        # 1-Point Perspective Brick Alleyway + Fire Escapes + Glowing Streetlamp
+        d.polygon([(0, 0), (540, 150), (540, H - 190), (0, H)], fill=(28, 20, 28, 255), outline=INK)
+        d.polygon([(W, 0), (W - 540, 150), (W - 540, H - 190), (W, H)], fill=(22, 17, 25, 255), outline=INK)
+        # Perspective brick lines & fire escape railings
+        for by in range(180, H - 220, 95):
+            d.line([(0, by), (540, by + 35)], fill=(14, 10, 16, 180), width=4)
+            d.line([(W, by), (W - 540, by + 35)], fill=(14, 10, 16, 180), width=4)
+        # Glowing streetlamp + volumetric cone
+        lx, ly = 490, 220
+        cone = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(cone)
+        cd.polygon([(lx - 20, ly), (lx + 20, ly), (lx + 240, H - 140), (lx - 180, H - 140)], fill=(*accent, 42))
+        for r, a in [(160, 45), (80, 95), (32, 230)]:
+            cd.ellipse([lx - r, ly - r, lx + r, ly + r], fill=(*accent, a))
+        img.alpha_composite(cone)
+        d.rectangle([lx - 10, ly, lx + 10, H - 160], fill=(14, 16, 22, 255), outline=INK)
+        # Dumpster prop on right
+        d.polygon([(1420, H - 300), (1760, H - 270), (1760, H - 130), (1420, H - 170)], fill=(24, 48, 38, 255), outline=INK)
         # Wet asphalt ground with reflections
-        d.rectangle([0, H - 200, W, H], fill=(12, 14, 22, 255), outline=INK, width=4)
+        d.rectangle([0, H - 190, W, H], fill=(12, 14, 22, 255), outline=INK, width=4)
         for rx in range(280, W - 280, 180):
-            d.rectangle([rx, H - 110, rx + 95, H - 96], fill=(*accent, 110))
+            d.rectangle([rx, H - 105, rx + 110, H - 92], fill=(*accent, 115))
 
     elif btype == "lab":
-        # Sci-fi laboratory panels + glowing containment tubes
+        # Story Arcade Life-Foundation style Lab (Isolation walls, containment tubes, ECG monitor)
         for x in range(0, W, 160):
             d.line([x, 0, x, H], fill=(255, 255, 255, 22), width=2)
         for tx in (320, 740, 1180, 1580):
@@ -162,7 +228,6 @@ def build_scene_background(bg_cfg: dict, parallax_px: int = 0, blur: bool = Fals
         d.rectangle([0, H - 165, W, H], fill=(18, 24, 36, 255), outline=INK, width=5)
 
     elif btype == "ocean":
-        # Moon + layered horizontal Story Arcade cartoon ocean waves
         d.ellipse([W * 0.72 - 80, 140, W * 0.72 + 80, 300], fill=(240, 246, 255, 220))
         d.rectangle([0, int(H * 0.52), W, H], fill=(10, 24, 52, 255))
         for wy in range(int(H * 0.54), H, 42):
@@ -171,27 +236,72 @@ def build_scene_background(bg_cfg: dict, parallax_px: int = 0, blur: bool = Fals
                 d.arc([wx - off, wy, wx - off + 170, wy + 34], 180, 360, fill=(*accent, 130), width=4)
 
     else:
-        # Default: 2.5D Story Arcade City Skyline + Moon
-        mx, my = int(W * 0.78), int(H * 0.22)
-        for r, a in [(210, 20), (130, 42), (70, 220)]:
-            d.ellipse([mx - r, my - r, mx + r, my + r], fill=(225, 236, 255, a))
+        # GOTHAM ROOFTOPS: Moon + Bat-Signal Spotlight + Multi-Layer Skyline + Water Tower + Parapet Ledge
+        # 1. Soft atmospheric moon
+        moon = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        md = ImageDraw.Draw(moon)
+        mx, my = int(W * 0.79), int(H * 0.21)
+        for r, a in [(220, 18), (145, 38), (95, 72), (62, 230)]:
+            md.ellipse([mx - r, my - r, mx + r, my + r], fill=(230, 240, 255, a))
+        img.alpha_composite(moon.filter(ImageFilter.GaussianBlur(radius=4)))
 
+        # 2. Iconic Bat-Signal spotlight cone in the clouds (left-center)
+        sig = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sig)
+        sx, sy = 620, 220
+        sd.polygon([(380, H - 140), (sx - 115, sy + 20), (sx + 115, sy - 20)], fill=(*accent, 36))
+        sd.ellipse([sx - 115, sy - 75, sx + 115, sy + 75], fill=(*accent, 95))
+        # Dark bat emblem inside spotlight
+        sd.polygon([
+            (sx, sy - 22), (sx + 18, sy - 8), (sx + 62, sy - 24), (sx + 44, sy + 8),
+            (sx + 18, sy + 6), (sx, sy + 26), (sx - 18, sy + 6), (sx - 44, sy + 8),
+            (sx - 62, sy - 24), (sx - 18, sy - 8),
+        ], fill=(12, 16, 26, 200))
+        img.alpha_composite(sig.filter(ImageFilter.GaussianBlur(radius=3)))
+
+        # 3. Far & Mid Gotham City Skyline (gothic spires + glowing windows)
         for seed, min_h, max_h, col, win_a, shift in [
-            (12, 260, 520, (20, 26, 44, 255), 55, parallax_px // 2),
-            (33, 140, 360, (12, 15, 26, 255), 140, parallax_px),
+            (12, 290, 560, (19, 25, 44, 255), 55, parallax_px // 2),
+            (33, 170, 390, (12, 16, 28, 255), 145, parallax_px),
         ]:
             rng = np.random.default_rng(seed)
             x = -shift
             while x < W + 220:
-                bw = int(rng.integers(85, 190))
+                bw = int(rng.integers(90, 195))
                 bh = int(rng.integers(min_h, max_h))
                 ty = H - bh
                 d.rectangle([x, ty, x + bw, H], fill=col, outline=INK, width=4)
-                for wy in range(ty + 26, H - 40, 38):
-                    for wx in range(x + 16, x + bw - 30, 30):
-                        if rng.random() > 0.60:
+                # Gothic spire / antenna
+                if rng.random() > 0.65:
+                    ax = x + bw // 2
+                    d.polygon([(ax - 18, ty), (ax + 18, ty), (ax, ty - 65)], fill=col, outline=INK)
+                for wy in range(ty + 28, H - 180, 38):
+                    for wx in range(x + 18, x + bw - 30, 30):
+                        if rng.random() > 0.62:
                             d.rectangle([wx, wy, wx + 13, wy + 19], fill=(*accent, win_a))
                 x += bw - 8
+
+        # 4. Foreground Rooftop Props: Wooden Water Tower (left) + AC Unit (right) + Brick Parapet Ledge
+        # Water tower on stilts (left)
+        wtx, wty = 190, H - 430
+        for leg_x in (wtx - 58, wtx, wtx + 58):
+            d.line([(leg_x, wty + 115), (leg_x + (leg_x - wtx) * 0.25, H - 150)], fill=(18, 20, 28, 255), width=10)
+        d.line([(wtx - 60, wty + 175), (wtx + 60, wty + 225)], fill=(18, 20, 28, 255), width=6)
+        d.line([(wtx + 60, wty + 175), (wtx - 60, wty + 225)], fill=(18, 20, 28, 255), width=6)
+        d.rectangle([wtx - 78, wty, wtx + 78, wty + 125], fill=(34, 30, 38, 255), outline=INK, width=5)
+        d.polygon([(wtx - 88, wty), (wtx + 88, wty), (wtx, wty - 62)], fill=(24, 22, 30, 255), outline=INK)
+        for band_y in (wty + 36, wty + 84):
+            d.line([(wtx - 78, band_y), (wtx + 78, band_y)], fill=INK, width=5)
+
+        # Rooftop AC vents (right)
+        d.rectangle([1560, H - 255, 1790, H - 150], fill=(24, 28, 38, 255), outline=INK, width=5)
+        for vy in range(H - 235, H - 165, 16):
+            d.line([(1585, vy), (1765, vy)], fill=INK, width=4)
+
+        # Concrete/Brick Parapet Rooftop Ledge
+        d.rectangle([0, H - 155, W, H], fill=(16, 18, 28, 255), outline=INK, width=6)
+        d.rectangle([0, H - 168, W, H - 142], fill=(28, 32, 46, 255), outline=INK, width=5)
+        d.line([(0, H - 166), (W, H - 166)], fill=(160, 185, 220, 120), width=3)
 
     if blur:
         img = img.filter(ImageFilter.GaussianBlur(radius=7))
@@ -224,10 +334,11 @@ def draw_thick_limb(d: ImageDraw.Draw, p1, p2, w1: float, w2: float, fill_rgb: t
     d.polygon([
         (x1 + nx * (r1 * 0.15), y1 + ny * (r1 * 0.15)), (x2 + nx * (r2 * 0.15), y2 + ny * (r2 * 0.15)),
         (x2 - nx * r2, y2 - ny * r2), (x1 - nx * r1, y1 - ny * r1),
-    ], fill=(*shade_rgb, 150))
+    ], fill=(*shade_rgb, 145))
 
 
 def draw_puppet(frame: Image.Image, char_cfg: dict, accent_rgb: tuple, t: float, cx: float, cy: float, scale: float, mode: str = "hero", flash: float = 0.0):
+    """Story Arcade proportions: rounded-pill head, expressive pupils/brows, layered coats/suits/armor."""
     suit1 = hex_to_rgb(char_cfg.get("suit_primary", "#2f3644"), (47, 54, 68))
     suit2 = hex_to_rgb(char_cfg.get("suit_secondary", "#161a24"), (22, 26, 36))
     skin = hex_to_rgb(char_cfg.get("skin_color", "#e4bca0"), (228, 188, 160))
@@ -243,6 +354,8 @@ def draw_puppet(frame: Image.Image, char_cfg: dict, accent_rgb: tuple, t: float,
     has_hair = bool(char_cfg.get("has_hair", False))
     has_glasses = bool(char_cfg.get("has_glasses", False))
     has_fins = bool(char_cfg.get("has_gauntlet_fins", False))
+    is_ally = bool(char_cfg.get("is_ally", False))
+    is_villain = bool(char_cfg.get("is_villain", False))
 
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
@@ -259,8 +372,8 @@ def draw_puppet(frame: Image.Image, char_cfg: dict, accent_rgb: tuple, t: float,
         w2 = math.cos(t * 3.9) * 18 * s
         cape = [
             (px - 115 * s, py - 242 * s), (px + 115 * s, py - 242 * s),
-            (px + 230 * s + w1, py + 195 * s), (px + 135 * s + w2, py + 158 * s),
-            (px, py + 185 * s), (px - 135 * s + w1, py + 158 * s), (px - 230 * s + w2, py + 195 * s),
+            (px + 235 * s + w1, py + 195 * s), (px + 135 * s + w2, py + 158 * s),
+            (px, py + 185 * s), (px - 135 * s + w1, py + 158 * s), (px - 235 * s + w2, py + 195 * s),
         ]
         d.polygon(cape, fill=(*suit2, 255))
         d.line(cape + [cape[0]], fill=INK, width=ow)
@@ -268,106 +381,135 @@ def draw_puppet(frame: Image.Image, char_cfg: dict, accent_rgb: tuple, t: float,
     # 2. Legs
     if mode == "hero":
         for side in (-1, 1):
-            hip = (px + side * 50 * s, py + 25 * s)
-            knee = (px + side * 62 * s, py + 140 * s)
-            foot = (px + side * 66 * s, py + 250 * s)
-            draw_thick_limb(d, hip, knee, 58 * s, 46 * s, suit1, suit2, ow)
-            draw_thick_limb(d, knee, foot, 46 * s, 42 * s, suit2, (8, 10, 15), ow)
+            hip = (px + side * 48 * s, py + 25 * s)
+            knee = (px + side * 58 * s, py + 140 * s)
+            foot = (px + side * 62 * s, py + 250 * s)
+            draw_thick_limb(d, hip, knee, 56 * s, 44 * s, suit1, suit2, ow)
+            draw_thick_limb(d, knee, foot, 44 * s, 40 * s, suit2, (8, 10, 15), ow)
 
-    # 3. Tapered Torso + Cel Shading
-    torso = [(px - 120 * s, py - 238 * s), (px + 120 * s, py - 238 * s), (px + 92 * s, py + 32 * s), (px - 92 * s, py + 32 * s)]
+    # 3. Torso (Rounded Story Arcade Jacket/Coat vs Heroic Tapered Armor)
+    torso = [(px - 114 * s, py - 236 * s), (px + 114 * s, py - 236 * s), (px + 90 * s, py + 34 * s), (px - 90 * s, py + 34 * s)]
     d.polygon(torso, fill=(*suit1, 255))
-    d.polygon([(px + 16 * s, py - 238 * s), (px + 120 * s, py - 238 * s), (px + 92 * s, py + 32 * s), (px + 10 * s, py + 32 * s)], fill=(*suit2, 165))
-    d.line([(px - 114 * s, py - 232 * s), (px - 88 * s, py + 26 * s)], fill=(210, 230, 255, int(165 + 80 * flash)), width=max(3, int(6 * s)))
+    d.polygon([(px + 16 * s, py - 236 * s), (px + 114 * s, py - 236 * s), (px + 90 * s, py + 34 * s), (px + 10 * s, py + 34 * s)], fill=(*suit2, 160))
+    d.line([(px - 108 * s, py - 230 * s), (px - 84 * s, py + 28 * s)], fill=(215, 232, 255, int(160 + 80 * flash)), width=max(3, int(5 * s)))
     d.line(torso + [torso[0]], fill=INK, width=ow)
 
-    # Jacket lapels / Tie for non-caped characters (villains & allies) vs Mantle/Emblem for heroes
     if has_cape or has_mask_jaw or has_full_mask:
         if has_cape:
-            mantle = [(px - 124 * s, py - 238 * s), (px + 124 * s, py - 238 * s), (px + 96 * s, py - 190 * s), (px, py - 208 * s), (px - 96 * s, py - 190 * s)]
+            mantle = [(px - 118 * s, py - 236 * s), (px + 118 * s, py - 236 * s), (px + 94 * s, py - 188 * s), (px, py - 204 * s), (px - 94 * s, py - 188 * s)]
             d.polygon(mantle, fill=(*suit2, 255))
             d.line(mantle + [mantle[0]], fill=INK, width=ow)
-        em = [(px, py - 182 * s), (px + 56 * s, py - 156 * s), (px + 24 * s, py - 134 * s), (px, py - 124 * s), (px - 24 * s, py - 134 * s), (px - 56 * s, py - 156 * s)]
+        # Chest armor lines + Emblem
+        d.line([(px - 80 * s, py - 122 * s), (px, py - 108 * s), (px + 80 * s, py - 122 * s)], fill=INK, width=max(2, int(4 * s)))
+        em = [(px, py - 180 * s), (px + 54 * s, py - 156 * s), (px + 22 * s, py - 134 * s), (px, py - 124 * s), (px - 22 * s, py - 134 * s), (px - 54 * s, py - 156 * s)]
         d.polygon(em, fill=(*suit2, 255))
-        d.line(em + [em[0]], fill=(*accent_rgb, 220), width=max(2, int(3 * s)))
+        d.line(em + [em[0]], fill=(*accent_rgb, 225), width=max(2, int(3 * s)))
     else:
-        # Shirt V-neck + Tie
-        d.polygon([(px - 42 * s, py - 238 * s), (px + 42 * s, py - 238 * s), (px, py - 130 * s)], fill=(235, 240, 245, 255), outline=INK)
-        d.polygon([(px - 12 * s, py - 220 * s), (px + 12 * s, py - 220 * s), (px + 16 * s, py - 120 * s), (px, py - 95 * s), (px - 16 * s, py - 120 * s)], fill=(*belt, 255), outline=INK)
+        # Layered Open Coat / Suit Lapels + Shirt + Tie
+        d.polygon([(px - 44 * s, py - 236 * s), (px + 44 * s, py - 236 * s), (px, py - 110 * s)], fill=(238, 242, 248, 255), outline=INK)
+        d.polygon([(px - 12 * s, py - 224 * s), (px + 12 * s, py - 224 * s), (px + 16 * s, py - 115 * s), (px, py - 88 * s), (px - 16 * s, py - 115 * s)], fill=(*belt, 255), outline=INK)
+        # Jacket lapels
+        for side in (-1, 1):
+            lapel = [(px + side * 44 * s, py - 236 * s), (px + side * 78 * s, py - 196 * s), (px + side * 22 * s, py - 135 * s)]
+            d.polygon(lapel, fill=(*suit2, 255), outline=INK)
+        # Police badge for ally or flower for villain
+        if is_ally:
+            d.ellipse([px + 34 * s, py - 178 * s, px + 68 * s, py - 144 * s], fill=(245, 200, 65, 255), outline=INK, width=max(2, int(3 * s)))
+        elif is_villain:
+            d.ellipse([px - 68 * s, py - 188 * s, px - 38 * s, py - 158 * s], fill=(255, 215, 50, 255), outline=INK, width=max(2, int(3 * s)))
 
-    # Belt
-    d.rectangle([px - 93 * s, py - 14 * s, px + 93 * s, py + 22 * s], fill=(*belt, 255), outline=INK, width=ow)
+    # Belt with pouches
+    d.rectangle([px - 91 * s, py - 14 * s, px + 91 * s, py + 22 * s], fill=(*belt, 255), outline=INK, width=ow)
+    for pouch_x in (-62, 62):
+        d.rounded_rectangle([px + (pouch_x - 14) * s, py - 18 * s, px + (pouch_x + 14) * s, py + 25 * s], radius=int(4 * s), fill=(*belt, 255), outline=INK, width=max(2, int(4 * s)))
     d.rounded_rectangle([px - 22 * s, py - 18 * s, px + 22 * s, py + 24 * s], radius=int(5 * s), fill=(*accent_rgb, 255), outline=INK, width=max(3, int(4 * s)))
 
     # 4. Articulated Arms + Fists
     for side in (-1, 1):
-        sh = (px + side * 122 * s, py - 210 * s)
+        sh = (px + side * 118 * s, py - 208 * s)
         a1 = math.radians(90 - side * (16 + math.sin(t * 2.8) * 3))
-        el = (sh[0] + math.cos(a1) * 110 * s, sh[1] + math.sin(a1) * 110 * s)
+        el = (sh[0] + math.cos(a1) * 108 * s, sh[1] + math.sin(a1) * 108 * s)
         a2 = math.radians(90 - side * (4 - math.sin(t * 2.8) * 3))
-        hd = (el[0] + math.cos(a2) * 100 * s, el[1] + math.sin(a2) * 100 * s)
-        draw_thick_limb(d, sh, el, 52 * s, 42 * s, suit1, suit2, ow)
-        draw_thick_limb(d, el, hd, 42 * s, 35 * s, suit2, (6, 8, 12), ow)
+        hd = (el[0] + math.cos(a2) * 98 * s, el[1] + math.sin(a2) * 98 * s)
+        draw_thick_limb(d, sh, el, 50 * s, 40 * s, suit1, suit2, ow)
+        draw_thick_limb(d, el, hd, 40 * s, 34 * s, suit2, (6, 8, 12), ow)
         if has_fins:
             for k in (0.35, 0.65):
                 fx = el[0] + (hd[0] - el[0]) * k + side * 18 * s
                 fy = el[1] + (hd[1] - el[1]) * k
                 d.polygon([(fx, fy - 8 * s), (fx + side * 18 * s, fy), (fx, fy + 10 * s)], fill=(*suit2, 255), outline=INK)
-        fr = 22 * s
+        fr = 21 * s
         fist_col = suit2 if (has_mask_jaw or has_full_mask) else skin
         d.rounded_rectangle([hd[0] - fr, hd[1] - fr * 0.8, hd[0] + fr, hd[1] + fr * 1.1], radius=int(10 * s), fill=(*fist_col, 255), outline=INK, width=ow)
 
     # 5. Neck
     neck_col = suit2 if (has_mask_jaw or has_full_mask) else skin
-    d.rounded_rectangle([px - 34 * s, py - 285 * s, px + 34 * s, py - 218 * s], radius=int(12 * s), fill=(*neck_col, 255), outline=INK, width=ow)
+    d.rounded_rectangle([px - 30 * s, py - 285 * s, px + 30 * s, py - 218 * s], radius=int(14 * s), fill=(*neck_col, 255), outline=INK, width=ow)
 
-    # 6. Blocky-Cartoon Head
+    # 6. Rounded-Pill Story Arcade Cartoon Head (NOT a sharp square!)
     hy = py - 352 * s + math.sin(t * 3.1 - 0.5) * 4 * s
     hx = px
     head_fill = suit2 if (has_mask_jaw or has_full_mask) else skin
-    head_box = [hx - 78 * s, hy - 84 * s, hx + 78 * s, hy + 80 * s]
-    d.rounded_rectangle(head_box, radius=int(30 * s), fill=(*head_fill, 255), outline=INK, width=ow)
-    d.arc([hx - 58 * s, hy - 68 * s, hx + 8 * s, hy - 22 * s], 195, 285, fill=(255, 255, 255, 130), width=max(3, int(5 * s)))
+    head_box = [hx - 74 * s, hy - 86 * s, hx + 74 * s, hy + 82 * s]
+    d.rounded_rectangle(head_box, radius=int(56 * s), fill=(*head_fill, 255), outline=INK, width=ow)
+    # Subtle side shadow & specular gloss
+    d.arc([hx - 54 * s, hy - 70 * s, hx + 12 * s, hy - 22 * s], 195, 285, fill=(255, 255, 255, 130), width=max(3, int(5 * s)))
 
     if has_ears:
         for side in (-1, 1):
-            ear = [(hx + side * 74 * s, hy - 48 * s), (hx + side * 78 * s, hy - 156 * s), (hx + side * 34 * s, hy - 80 * s)]
+            ear = [(hx + side * 66 * s, hy - 44 * s), (hx + side * 72 * s, hy - 156 * s), (hx + side * 30 * s, hy - 76 * s)]
             d.polygon(ear, fill=(*suit2, 255))
             d.line(ear + [ear[0]], fill=INK, width=ow)
 
     if has_hair:
+        # Expressive Story Arcade hair tufts
         hair = [
-            (hx - 84 * s, hy - 35 * s), (hx - 72 * s, hy - 108 * s), (hx - 20 * s, hy - 94 * s),
-            (hx + 25 * s, hy - 114 * s), (hx + 82 * s, hy - 86 * s), (hx + 84 * s, hy - 32 * s),
-            (hx + 52 * s, hy - 55 * s), (hx - 52 * s, hy - 55 * s),
+            (hx - 78 * s, hy - 28 * s), (hx - 76 * s, hy - 98 * s), (hx - 35 * s, hy - 115 * s),
+            (hx + 5 * s, hy - 102 * s), (hx + 45 * s, hy - 118 * s), (hx + 80 * s, hy - 82 * s),
+            (hx + 78 * s, hy - 25 * s), (hx + 52 * s, hy - 54 * s), (hx - 52 * s, hy - 54 * s),
         ]
         d.polygon(hair, fill=(*hair_col, 255))
         d.line(hair + [hair[0]], fill=INK, width=ow)
 
     # Jaw / Mouth
     if has_mask_jaw:
-        d.rounded_rectangle([hx - 54 * s, hy + 18 * s, hx + 54 * s, hy + 76 * s], radius=int(16 * s), fill=(*skin, 255), outline=INK, width=max(3, int(4 * s)))
-        d.line([(hx - 22 * s, hy + 50 * s), (hx, hy + 45 * s), (hx + 22 * s, hy + 50 * s)], fill=INK, width=max(3, int(5 * s)))
+        d.rounded_rectangle([hx - 48 * s, hy + 18 * s, hx + 48 * s, hy + 76 * s], radius=int(26 * s), fill=(*skin, 255), outline=INK, width=max(3, int(4 * s)))
+        d.line([(hx - 20 * s, hy + 50 * s), (hx, hy + 45 * s), (hx + 20 * s, hy + 50 * s)], fill=INK, width=max(3, int(5 * s)))
     elif has_teeth:
-        d.chord([hx - 54 * s, hy + 16 * s, hx + 54 * s, hy + 66 * s], 0, 180, fill=(145, 18, 32, 255), outline=INK, width=max(3, int(4 * s)))
-        for tx in range(-38, 39, 19):
-            d.polygon([(hx + tx * s, hy + 38 * s), (hx + (tx + 9) * s, hy + 56 * s), (hx + (tx + 18) * s, hy + 38 * s)], fill=(255, 255, 255, 255), outline=INK)
+        # Wide manic cartoon grin
+        d.chord([hx - 48 * s, hy + 16 * s, hx + 48 * s, hy + 68 * s], 0, 180, fill=(155, 18, 32, 255), outline=INK, width=max(3, int(4 * s)))
+        for tx in range(-32, 33, 16):
+            d.polygon([(hx + tx * s, hy + 40 * s), (hx + (tx + 8) * s, hy + 56 * s), (hx + (tx + 16) * s, hy + 40 * s)], fill=(255, 255, 255, 255), outline=INK)
     elif not has_full_mask:
-        d.line([(hx - 22 * s, hy + 46 * s), (hx + 22 * s, hy + 46 * s)], fill=INK, width=max(3, int(5 * s)))
+        # Mustache for ally (e.g., Gordon) + clean mouth
+        if is_ally:
+            d.rounded_rectangle([hx - 28 * s, hy + 30 * s, hx + 28 * s, hy + 44 * s], radius=int(6 * s), fill=(*hair_col, 255), outline=INK, width=max(2, int(3 * s)))
+        d.line([(hx - 18 * s, hy + 52 * s), (hx + 18 * s, hy + 52 * s)], fill=INK, width=max(3, int(4 * s)))
 
-    # Eyes + optional glasses
+    # 7. Expressive Story Arcade Eyes (Pupils + Brows for unmasked, Sharp Glow for masked)
     blink = 1.0 if (t % 3.4) > 0.12 else 0.15
-    eh = 15 * s * blink * (0.7 if mode in ("closeup", "card") else 1.0)
     for side in (-1, 1):
-        ex = hx + side * 32 * s
-        ey = hy - 12 * s
-        eye_poly = [(ex - side * 24 * s, ey - eh), (ex + side * 24 * s, ey - eh * 0.25), (ex + side * 14 * s, ey + eh * 0.75), (ex - side * 18 * s, ey + eh * 0.45)]
-        d.polygon(eye_poly, fill=(*eye_col, 255))
-        d.line(eye_poly + [eye_poly[0]], fill=INK, width=max(2, int(4 * s)))
+        ex = hx + side * 28 * s
+        ey = hy - 10 * s
+        if has_mask_jaw or has_full_mask:
+            eh = 14 * s * blink * (0.7 if mode in ("closeup", "card") else 1.0)
+            eye_poly = [(ex - side * 22 * s, ey - eh), (ex + side * 22 * s, ey - eh * 0.2), (ex + side * 12 * s, ey + eh * 0.75), (ex - side * 16 * s, ey + eh * 0.45)]
+            d.polygon(eye_poly, fill=(*eye_col, 255))
+            d.line(eye_poly + [eye_poly[0]], fill=INK, width=max(2, int(4 * s)))
+        else:
+            # White sclera + black pupil + expressive angled brow
+            er = 14 * s
+            d.ellipse([ex - er, ey - er * blink, ex + er, ey + er * blink], fill=(255, 255, 255, 255), outline=INK, width=max(2, int(3 * s)))
+            pr = 6 * s
+            d.ellipse([ex - pr, ey - pr * blink, ex + pr, ey + pr * blink], fill=INK)
+            # Angled eyebrow
+            brow_y = ey - 22 * s
+            d.line([(ex - side * 18 * s, brow_y + 4 * s), (ex + side * 16 * s, brow_y - 4 * s)], fill=INK, width=max(3, int(5 * s)))
+
         if has_glasses:
-            d.rounded_rectangle([ex - 28 * s, ey - 20 * s, ex + 28 * s, ey + 20 * s], radius=int(6 * s), fill=(180, 225, 255, 65), outline=INK, width=max(3, int(4 * s)))
+            d.rounded_rectangle([ex - 24 * s, ey - 18 * s, ex + 24 * s, ey + 18 * s], radius=int(6 * s), fill=(180, 225, 255, 55), outline=INK, width=max(3, int(4 * s)))
     if has_glasses:
-        d.line([(hx - 6 * s, hy - 12 * s), (hx + 6 * s, hy - 12 * s)], fill=INK, width=max(3, int(4 * s)))
+        d.line([(hx - 4 * s, hy - 10 * s), (hx + 4 * s, hy - 10 * s)], fill=INK, width=max(3, int(4 * s)))
 
     frame.alpha_composite(layer)
 
@@ -461,7 +603,6 @@ def render_storyboard(plan: dict, out_path: str):
     p6 = draw_player_card_frame(plan, 8.0, fonts)
     p6 = finalize_panel(p6, "06 HUD", "PLAYER CARD & STAMP")
 
-    # Stitch 3x2 Storyboard Contact Sheet
     pad = 24
     header_h = 90
     sheet_w = pad * 4 + 760 * 3
@@ -470,8 +611,7 @@ def render_storyboard(plan: dict, out_path: str):
     sd = ImageDraw.Draw(sheet)
     sd.text((pad, 24), f"BEHIND THE MASK // STORYBOARD: {plan.get('episode_title', TOPIC).upper()}", fill=(255, 255, 255), font=fonts["xl"])
 
-    panels = [p1, p2, p3, p4, p5, p6]
-    for idx, pnl in enumerate(panels):
+    for idx, pnl in enumerate([p1, p2, p3, p4, p5, p6]):
         col, row = idx % 3, idx // 3
         x = pad + col * (760 + pad)
         y = header_h + pad + row * (428 + pad)
@@ -557,9 +697,8 @@ def send_storyboard_to_telegram(img_path: str):
             data={
                 "chat_id": CHAT_ID,
                 "caption": (
-                    f"6-Panel Storyboard: {TOPIC}\n"
-                    "Tap Give Feedback to tweak any panel (e.g. 'make panel 2 villain look darker, panel 5 a lab'), "
-                    "or tap Render 10s Motion Test."
+                    f"6-Panel Storyboard V2: {TOPIC}\n"
+                    "Tap Give Feedback to tweak any panel, or Render 10s Motion Test."
                 ),
                 "reply_markup": json.dumps(keyboard),
             },
@@ -583,7 +722,7 @@ def send_video_to_telegram(video_path: str):
             url,
             data={
                 "chat_id": CHAT_ID,
-                "caption": f"10s Motion Test: {TOPIC}\nTap Approve or Give Feedback to tweak it.",
+                "caption": f"10s Motion Test V2: {TOPIC}\nTap Approve or Give Feedback to tweak it.",
                 "reply_markup": json.dumps(keyboard),
             },
             files={"video": vf},
