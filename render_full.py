@@ -296,11 +296,32 @@ def render_full_episode(plan: dict, timeline: list[dict], beats: list[dict], wav
 
 
 def upload_video_for_download(video_path: str) -> str:
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    filename = os.path.basename(video_path)
+
+    # 1. Primary: GoFile.io (free, fast, no file-size cap)
+    try:
+        with open(video_path, "rb") as vf:
+            resp = requests.post(
+                "https://upload.gofile.io/uploadfile",
+                files={"file": (filename, vf, "video/mp4")},
+                headers=headers,
+                timeout=300,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if data.get("status") == "ok" and data.get("data", {}).get("downloadPage"):
+                return data["data"]["downloadPage"]
+    except Exception:
+        pass
+
+    # 2. Fallback: Litterbox with browser User-Agent
     with open(video_path, "rb") as vf:
         resp = requests.post(
             "https://litterbox.catbox.moe/resources/internals/api.php",
             data={"reqtype": "fileupload", "time": "72h"},
-            files={"fileToUpload": (os.path.basename(video_path), vf, "video/mp4")},
+            files={"fileToUpload": (filename, vf, "video/mp4")},
+            headers=headers,
             timeout=300,
         )
         resp.raise_for_status()
@@ -329,7 +350,7 @@ if __name__ == "__main__":
         download_url = upload_video_for_download(out_mp4)
         send_telegram_msg(
             f"Your full {total_min}-minute '{TOPIC}' video is ready!\n\n"
-            f"Download MP4 (link valid 72 hours):\n{download_url}"
+            f"Download MP4:\n{download_url}"
         )
     except Exception as e:
         send_telegram_msg(f"Full render error: {e}")
