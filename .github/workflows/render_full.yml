@@ -25,7 +25,14 @@ jobs:
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install Python Packages
-        run: pip install google-genai pillow numpy requests edge-tts
+        run: pip install google-genai pillow numpy requests
+      - name: Restore TTS Cache
+        uses: actions/cache@v4
+        with:
+          path: tts_cache
+          key: tts-${{ github.run_id }}
+          restore-keys: |
+            tts-
       - name: Render Full Episode & Send Link
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
