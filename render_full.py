@@ -1,3 +1,4 @@
+import asyncio
 import json
 import math
 import os
@@ -5,6 +6,7 @@ import re
 import subprocess
 import time
 import wave
+import edge_tts
 import numpy as np
 import requests
 from google import genai
@@ -34,8 +36,8 @@ TOPIC = os.environ["TOPIC"]
 FEEDBACK = os.environ.get("FEEDBACK", "").strip()
 SCRIPT_TEXT = os.environ.get("SCRIPT_TEXT", "").strip()
 
-FPS = 24  # Clean animation + fast 10-min cloud rendering
-VOICE_NAME = "Charon"
+FPS = 24
+VOICE_NAME = "en-US-ChristopherNeural"
 
 client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
 
@@ -86,28 +88,25 @@ def chunk_script(text: str, max_chars: int = 750) -> list[str]:
 
 
 def generate_tts_chunk(text_chunk: str) -> bytes:
-    def _call():
-        resp = client.models.generate_content(
-            model="gemini-3.8-flash-tts",
-            contents=text_chunk,
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(
-                    voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                            voice_name=VOICE_NAME
-                        )
-                    )
-                ),
-            ),
-        )
-        return resp.candidates[0].content.parts[0].inline_data.data
+    tmp_mp3 = "tmp_chunk.mp3"
 
-    return call_with_retry(_call)
+    async def _save():
+        comm = edge_tts.Communicate(text_chunk, VOICE_NAME)
+        await comm.save(tmp_mp3)
+
+    asyncio.run(_save())
+    pcm = subprocess.check_output(
+        [
+            "ffmpeg", "-y", "-i", tmp_mp3,
+            "-f", "s16le", "-acodec", "pcm_s16le",
+            "-ar", "24000", "-ac", "1", "-",
+        ],
+        stderr=subprocess.DEVNULL,
+    )
+    return pcm
 
 
 def build_voiceover_and_timeline(chunks: list[str], wav_path: str) -> list[dict]:
-    """Generates TTS for every chunk, stitches WAV, and returns exact start/end timestamps."""
     all_pcm = bytearray()
     sample_rate = 24000
     gap_sec = 0.35
@@ -144,7 +143,6 @@ def build_voiceover_and_timeline(chunks: list[str], wav_path: str) -> list[dict]
 
 
 def direct_scenes(topic: str, timeline: list[dict]) -> list[dict]:
-    """Asks Gemini to assign a Story Arcade shot, location, and HUD status to each audio chunk."""
     summary_lines = [
         f"{item['index']}: {item['text'][:180].replace(chr(10), ' ')}"
         for item in timeline
@@ -174,7 +172,6 @@ def direct_scenes(topic: str, timeline: list[dict]) -> list[dict]:
     except Exception:
         pass
 
-    # Safe fallback rotation if JSON count mismatches
     cycle = ["hero_action", "villain_closeup", "ally_scene", "location_pan"]
     bgs = ["bg_1", "bg_villain", "bg_1", "bg_2"]
     fallback = []
@@ -208,7 +205,6 @@ def render_full_episode(plan: dict, timeline: list[dict], beats: list[dict], wav
     )
     v_accent = hex_to_rgb(bg_villain_cfg.get("accent", "#39ff6a"))
 
-    # Pre-render base backgrounds so 10-minute rendering stays fast
     bg_cache = {
         "bg_1": build_scene_background(plan["bg_1"]),
         "bg_2": build_scene_background(plan["bg_2"]),
@@ -275,7 +271,6 @@ def render_full_episode(plan: dict, timeline: list[dict], beats: list[dict], wav
             if bg_key == "bg_1":
                 add_rain_and_mist(frame, seed=7, frame_idx=f)
         else:
-            # hero_action
             frame = bg_cache[bg_key].copy()
             draw_puppet(frame, plan["hero"], accent, t, W * 0.56, H * 0.73, 1.22, mode="hero")
             if 1.5 <= (dt % 6.0) <= 2.3:
@@ -284,7 +279,6 @@ def render_full_episode(plan: dict, timeline: list[dict], beats: list[dict], wav
             if bg_key == "bg_1":
                 add_rain_and_mist(frame, seed=7, frame_idx=f)
 
-        # Top Story Arcade STATUS & STAGE badges (except on player_card & hero_intro)
         if shot not in ("player_card", "hero_intro"):
             d = ImageDraw.Draw(frame)
             status_lbl = f"STATUS: {str(beat.get('status', 'ACTIVE'))[:18]}"
@@ -302,7 +296,6 @@ def render_full_episode(plan: dict, timeline: list[dict], beats: list[dict], wav
 
 
 def upload_video_for_download(video_path: str) -> str:
-    """Uploads finished MP4 to Litterbox (free 72-hour direct download link, up to 1 GB)."""
     with open(video_path, "rb") as vf:
         resp = requests.post(
             "https://litterbox.catbox.moe/resources/internals/api.php",
