@@ -35,3 +35,10 @@ jobs:
           FEEDBACK: ${{ github.event.inputs.feedback }}
           SCRIPT_TEXT: ${{ github.event.inputs.script_text }}
         run: python render_full.py
+      - name: Save Backup MP4 Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-episode-mp4
+          path: "*_full.mp4"
+          retention-days: 3
