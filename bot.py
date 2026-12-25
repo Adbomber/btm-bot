@@ -6,10 +6,12 @@ import re
 import time
 import urllib.error
 import urllib.request
-import wave
+import numpy as np
+import soundfile as sf
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
+from kokoro import KPipeline
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
@@ -45,17 +47,22 @@ SYSTEM_PROMPT = (
     "no timestamps, no section headers, no markdown, and no titles."
 )
 
-GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
-VOICE_NAME = "Charon"
-TTS_DIRECTOR_CUE = (
-    "Dark comic-book narrator, tight tension, crisp pauses, subtle smirk on irony, "
-    "natural breath, no rush, no flat newsreader tone."
-)
+KOKORO_LANG = "a"
+KOKORO_VOICE = "am_onyx"
+KOKORO_SPEED = 1.04
+_KOKORO_PIPE = None
+
+
+def get_kokoro_pipeline() -> KPipeline:
+    global _KOKORO_PIPE
+    if _KOKORO_PIPE is None:
+        _KOKORO_PIPE = KPipeline(lang_code=KOKORO_LANG)
+    return _KOKORO_PIPE
 
 
 def call_with_retry(fn, delays=None):
     if delays is None:
-        delays = [15, 30, 60, 90]
+        delays = [10, 20, 40, 60]
     for attempt in range(len(delays) + 1):
         try:
             return fn()
@@ -141,43 +148,6 @@ def trigger_full_render_sync(chat_id: int, topic: str, script_text: str, feedbac
     )
 
 
-def chunk_script_for_tts(text: str, max_chars: int = 750) -> list[str]:
-    paragraphs = [p.strip() for p in text.split("\n") if p.strip()]
-    chunks, current = [], ""
-    for para in paragraphs:
-        if len(current) + len(para) + 1 <= max_chars:
-            current = f"{current}\n{para}".strip()
-        else:
-            if current:
-                chunks.append(current)
-            if len(para) <= max_chars:
-                current = para
-            else:
-                current = ""
-                for s in re.split(r"(?<=[.!?])\s+", para):
-                    if len(current) + len(s) + 1 <= max_chars:
-                        current = f"{current} {s}".strip()
-                    else:
-                        if current:
-                            chunks.append(current)
-                        current = s
-    if current:
-        chunks.append(current)
-    return chunks
-
-
-def pcm_to_wav_bytes(pcm_data: bytes, filename: str, sample_rate: int = 24000) -> io.BytesIO:
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm_data)
-    buf.seek(0)
-    buf.name = filename
-    return buf
-
-
 def generate_script_sync(topic: str) -> str:
     models_to_try = ["gemini-helium", "gemini-3.5-flash-lite"]
     last_error = None
@@ -200,25 +170,25 @@ def generate_script_sync(topic: str) -> str:
     raise last_error
 
 
-def generate_gemini_tts_chunk_sync(text_chunk: str) -> bytes:
-    prompt = f"Performance direction: {TTS_DIRECTOR_CUE}\n\nRead this narration:\n{text_chunk}"
+def generate_kokoro_wav_sync(script: str, filename: str) -> io.BytesIO:
+    pipe = get_kokoro_pipeline()
+    samples = []
+    silence = np.zeros(int(24000 * 0.25), dtype=np.float32)
+    paragraphs = [p.strip() for p in script.split("\n") if p.strip()]
+    for idx, para in enumerate(paragraphs):
+        for _, _, audio in pipe(para, voice=KOKORO_VOICE, speed=KOKORO_SPEED):
+            if audio is not None:
+                arr = audio.detach().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
+                samples.append(arr.astype(np.float32))
+        if idx < len(paragraphs) - 1:
+            samples.append(silence)
 
-    def _call():
-        tts_response = client.models.generate_content(
-            model=GEMINI_TTS_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(
-                    voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE_NAME)
-                    )
-                ),
-            ),
-        )
-        return tts_response.candidates[0].content.parts[0].inline_data.data
-
-    return call_with_retry(_call)
+    merged = np.concatenate(samples) if samples else np.zeros(1, dtype=np.float32)
+    buf = io.BytesIO()
+    sf.write(buf, merged, 24000, format="WAV")
+    buf.seek(0)
+    buf.name = filename
+    return buf
 
 
 async def handle_storyboard_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -409,22 +379,11 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         script, topic, safe_name = draft["script"], draft["topic"], draft["safe_name"]
-        chunks = chunk_script_for_tts(script)
-        status = await query.message.reply_text(f"Generating Gemini voiceover (0/{len(chunks)} chunks)...")
-
-        all_pcm = bytearray()
-        silence_gap = b"\x00" * int(24000 * 2 * 0.25)
+        status = await query.message.reply_text("Generating free Kokoro voiceover...")
         try:
-            for i, chunk in enumerate(chunks, start=1):
-                pcm_bytes = await asyncio.to_thread(generate_gemini_tts_chunk_sync, chunk)
-                all_pcm.extend(pcm_bytes)
-                if i < len(chunks):
-                    all_pcm.extend(silence_gap)
-                    await asyncio.sleep(2.0)
-                if i % 2 == 0 or i == len(chunks):
-                    await status.edit_text(f"Generating Gemini voiceover ({i}/{len(chunks)} chunks)...")
-
-            wav_file = pcm_to_wav_bytes(bytes(all_pcm), f"{safe_name}_voiceover.wav")
+            wav_file = await asyncio.to_thread(
+                generate_kokoro_wav_sync, script, f"{safe_name}_voiceover.wav"
+            )
             await context.bot.send_audio(
                 chat_id=chat_id,
                 audio=wav_file,
