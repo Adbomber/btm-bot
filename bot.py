@@ -35,16 +35,17 @@ AWAITING_FEEDBACK = {}
 LEARNED_STYLE = {}
 
 SYSTEM_PROMPT = (
-    "You write gripping, high-retention, second-person comic lore scripts for the "
-    "YouTube channel 'Behind the Mask' (style: 'Your Life as Spider-Man', 'Your Life as The Flash'). "
-    "Target 1,500 to 1,700 words (about 9 to 10 minutes spoken). "
-    "Structure it with a brutal hook, escalating acts, dark or surprising canon details, "
-    "and a punchy ending. "
+    "You write high-retention, fast-paced, second-person comic lore scripts for the "
+    "YouTube channel 'Behind the Mask' (Story Arcade style: 'Your Life as Batman'). "
+    "Target 1,450 to 1,650 words (about 9 to 10 minutes spoken). "
+    "CRITICAL HOOK RULE: Sentence 1 MUST drop the viewer straight into immediate danger, pain, "
+    "or an iconic moment in under 15 words—NO slow weather or scenery descriptions. "
+    "Use punchy, conversational, energetic sentences with personality, dark humor, and brutal canon facts. "
     "Output ONLY the raw spoken narration in clean paragraphs—no stage directions, "
     "no timestamps, no section headers, no markdown, and no titles."
 )
 
-VOICE_NAME = "en-US-ChristopherNeural"
+VOICE_NAME = "en-US-BrianNeural"
 
 
 def call_with_retry(fn, max_retries: int = 4):
