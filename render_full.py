@@ -22,6 +22,7 @@ from render_test import (
     draw_player_card_frame,
     draw_puppet,
     draw_spinning_batarang,
+    ease_out_back,
     ease_out_cubic,
     get_episode_plan,
     hex_to_rgb,
@@ -37,7 +38,10 @@ FEEDBACK = os.environ.get("FEEDBACK", "").strip()
 SCRIPT_TEXT = os.environ.get("SCRIPT_TEXT", "").strip()
 
 FPS = 24
-VOICE_NAME = "en-US-ChristopherNeural"
+MAX_SCENE_SEC = 4.5  # Hard cap: never stay on one scene longer than 4.5 seconds
+VOICE_NAME = "en-US-BrianNeural"
+VOICE_RATE = "+12%"
+VOICE_PITCH = "+2Hz"
 
 client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
 
@@ -62,7 +66,7 @@ def call_with_retry(fn, max_retries: int = 4):
             raise
 
 
-def chunk_script(text: str, max_chars: int = 750) -> list[str]:
+def chunk_script(text: str, max_chars: int = 600) -> list[str]:
     paragraphs = [p.strip() for p in text.split("\n") if p.strip()]
     chunks, current = [], ""
     for para in paragraphs:
@@ -91,7 +95,9 @@ def generate_tts_chunk(text_chunk: str) -> bytes:
     tmp_mp3 = "tmp_chunk.mp3"
 
     async def _save():
-        comm = edge_tts.Communicate(text_chunk, VOICE_NAME)
+        comm = edge_tts.Communicate(
+            text_chunk, VOICE_NAME, rate=VOICE_RATE, pitch=VOICE_PITCH
+        )
         await comm.save(tmp_mp3)
 
     asyncio.run(_save())
@@ -106,32 +112,18 @@ def generate_tts_chunk(text_chunk: str) -> bytes:
     return pcm
 
 
-def build_voiceover_and_timeline(chunks: list[str], wav_path: str) -> list[dict]:
+def build_voiceover(chunks: list[str], wav_path: str) -> float:
+    """Generates punchy neural TTS and returns exact total audio duration in seconds."""
     all_pcm = bytearray()
     sample_rate = 24000
-    gap_sec = 0.35
+    gap_sec = 0.22  # Tighter pauses for faster YouTube pacing
     gap_bytes = b"\x00" * int(sample_rate * 2 * gap_sec)
-
-    timeline = []
-    cursor = 0.0
 
     for idx, chunk in enumerate(chunks):
         pcm = generate_tts_chunk(chunk)
-        dur = len(pcm) / (sample_rate * 2)
-        timeline.append(
-            {
-                "index": idx,
-                "text": chunk,
-                "start": cursor,
-                "end": cursor + dur + (gap_sec if idx < len(chunks) - 1 else 0.0),
-                "duration": dur + (gap_sec if idx < len(chunks) - 1 else 0.0),
-            }
-        )
         all_pcm.extend(pcm)
-        cursor += dur
         if idx < len(chunks) - 1:
             all_pcm.extend(gap_bytes)
-            cursor += gap_sec
 
     with wave.open(wav_path, "wb") as wf:
         wf.setnchannels(1)
@@ -139,80 +131,86 @@ def build_voiceover_and_timeline(chunks: list[str], wav_path: str) -> list[dict]
         wf.setframerate(sample_rate)
         wf.writeframes(bytes(all_pcm))
 
-    return timeline
+    return len(all_pcm) / (sample_rate * 2)
 
 
-def direct_scenes(topic: str, timeline: list[dict]) -> list[dict]:
-    summary_lines = [
-        f"{item['index']}: {item['text'][:180].replace(chr(10), ' ')}"
-        for item in timeline
+def build_fast_shot_list(total_duration: float, plan: dict) -> list[dict]:
+    """Splits the entire video into 3.5s-4.5s micro-scenes so nothing EVER stays static."""
+    shots = []
+    cursor = 0.0
+    idx = 0
+
+    # High-energy shot rotation (never repeats back-to-back)
+    rotation = [
+        ("hero_action", "bg_1", "ON PATROL"),
+        ("villain_closeup", "bg_villain", "THREAT ACTIVE"),
+        ("hero_closeup", "bg_1", "LOCKED IN"),
+        ("ally_scene", "bg_1", "GCPD ALERT"),
+        ("cave_intel", "bg_2", "ANALYZING"),
+        ("hero_batarang_rush", "bg_1", "COMBAT"),
+        ("villain_wide", "bg_villain", "CHAOS"),
+        ("hero_cave_prep", "bg_2", "SUITING UP"),
     ]
-    prompt = (
-        f"You are directing a Story Arcade 2D animated episode about: {topic}.\n"
-        f"Assign a visual beat to each of the {len(timeline)} script segments below.\n"
-        "Vary shots so no two consecutive segments look identical. Put segment 0 as 'hero_intro' "
-        "and segment 1 as 'player_card'.\n"
-        "Return ONLY a JSON array of objects, one per segment, with keys:\n"
-        '[{"index": 0, "shot": "hero_intro", "bg": "bg_1", "status": "ON PATROL", "stage": "STAGE 01 // ROOFTOPS"}]\n'
-        "Allowed shot values: hero_intro, player_card, hero_action, villain_closeup, ally_scene, location_pan.\n"
-        "Allowed bg values: bg_1, bg_2, bg_villain.\n\n"
-        "Segments:\n" + "\n".join(summary_lines)
-    )
-    try:
-        resp = call_with_retry(
-            lambda: client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=prompt,
-                config=types.GenerateContentConfig(response_mime_type="application/json"),
-            )
-        )
-        beats = json.loads(resp.text)
-        if isinstance(beats, list) and len(beats) == len(timeline):
-            return beats
-    except Exception:
-        pass
 
-    cycle = ["hero_action", "villain_closeup", "ally_scene", "location_pan"]
-    bgs = ["bg_1", "bg_villain", "bg_1", "bg_2"]
-    fallback = []
-    for i in range(len(timeline)):
-        if i == 0:
-            fallback.append({"index": 0, "shot": "hero_intro", "bg": "bg_1", "status": "ACTIVE", "stage": "STAGE 01"})
-        elif i == 1:
-            fallback.append({"index": 1, "shot": "player_card", "bg": "bg_1", "status": "LOADED", "stage": "PLAYER CARD"})
+    while cursor < total_duration:
+        if idx == 0:
+            dur = 3.5
+            shots.append({"start": cursor, "end": cursor + dur, "shot": "hero_intro", "bg": "bg_1", "status": "ACTIVE", "stage": "STAGE 01 // INTRO"})
+        elif idx == 1:
+            dur = 3.5
+            shots.append({"start": cursor, "end": cursor + dur, "shot": "villain_closeup", "bg": "bg_villain", "status": "THREAT DETECTED", "stage": "BOSS WARNING"})
+        elif idx == 2:
+            dur = 4.0
+            shots.append({"start": cursor, "end": cursor + dur, "shot": "player_card", "bg": "bg_1", "status": "LOADED", "stage": "PLAYER CARD"})
         else:
-            k = (i - 2) % len(cycle)
-            fallback.append(
-                {
-                    "index": i,
-                    "shot": cycle[k],
-                    "bg": bgs[k],
-                    "status": "ESCALATING",
-                    "stage": f"STAGE 0{min(9, i // 3 + 1)}",
-                }
-            )
-    return fallback
+            dur = MAX_SCENE_SEC if (idx % 2 == 0) else 3.8
+            shot_type, bg_key, status_txt = rotation[(idx - 3) % len(rotation)]
+            stage_num = min(9, int(cursor // 60) + 1)
+            shots.append({
+                "start": cursor,
+                "end": min(total_duration, cursor + dur),
+                "shot": shot_type,
+                "bg": bg_key,
+                "status": status_txt,
+                "stage": f"STAGE 0{stage_num} // {plan[bg_key]['name'][:14]}" if bg_key in plan else f"STAGE 0{stage_num}",
+            })
+        cursor += dur
+        idx += 1
+
+    return shots
 
 
-def render_full_episode(plan: dict, timeline: list[dict], beats: list[dict], wav_path: str, out_path: str):
+def apply_camera_zoom_pan(img: Image.Image, zoom: float, pan_x: float = 0.0, pan_y: float = 0.0) -> Image.Image:
+    """Smooth 2.5D camera push-in / pan so even establishing shots are 100% alive."""
+    if zoom <= 1.001 and abs(pan_x) < 1 and abs(pan_y) < 1:
+        return img
+    zw = int(W * zoom)
+    zh = int(H * zoom)
+    scaled = img.resize((zw, zh), Image.BILINEAR)
+    cx = (zw - W) // 2 + int(pan_x)
+    cy = (zh - H) // 2 + int(pan_y)
+    cx = max(0, min(zw - W, cx))
+    cy = max(0, min(zh - H, cy))
+    return scaled.crop((cx, cy, cx + W, cy + H))
+
+
+def render_full_episode(plan: dict, shots: list[dict], total_duration: float, wav_path: str, out_path: str):
     fonts = load_fonts()
     accent = hex_to_rgb(plan.get("accent_color", "#f5c542"))
     vignette = make_vignette()
     hud = plan["hud"]
     bg_villain_cfg = plan.get(
         "bg_villain",
-        {"name": "VILLAIN LAIR", "type": "warehouse", "sky_top": "#140b24", "sky_bottom": "#2a143d", "accent": "#39ff6a"},
+        {"name": "ACE CHEMICALS", "type": "warehouse", "sky_top": "#140b24", "sky_bottom": "#2a143d", "accent": "#39ff6a"},
     )
     v_accent = hex_to_rgb(bg_villain_cfg.get("accent", "#39ff6a"))
 
-    bg_cache = {
-        "bg_1": build_scene_background(plan["bg_1"]),
-        "bg_2": build_scene_background(plan["bg_2"]),
-        "bg_villain": build_scene_background(bg_villain_cfg),
-        "bg_1_blur": build_scene_background(plan["bg_1"], blur=True),
-        "bg_1_police": build_scene_background(plan["bg_1"], blur=True, police_lights=True),
-        "bg_villain_blur": build_scene_background(bg_villain_cfg, blur=True),
-    }
+    # Pre-render base layers for speed, then animate camera/lighting/props live every frame
+    bg1_base = build_scene_background(plan["bg_1"])
+    bg2_base = build_scene_background(plan["bg_2"])
+    bgv_base = build_scene_background(bg_villain_cfg)
+    bg1_blur = build_scene_background(plan["bg_1"], blur=True)
+    bgv_blur = build_scene_background(bg_villain_cfg, blur=True)
 
     ffmpeg = subprocess.Popen(
         [
@@ -227,68 +225,134 @@ def render_full_episode(plan: dict, timeline: list[dict], beats: list[dict], wav
         stdin=subprocess.PIPE,
     )
 
-    total_duration = timeline[-1]["end"]
     total_frames = int(math.ceil(total_duration * FPS))
-    seg_idx = 0
+    shot_idx = 0
 
     for f in range(total_frames):
         t = f / FPS
-        while seg_idx < len(timeline) - 1 and t >= timeline[seg_idx]["end"]:
-            seg_idx += 1
+        while shot_idx < len(shots) - 1 and t >= shots[shot_idx]["end"]:
+            shot_idx += 1
 
-        seg = timeline[seg_idx]
-        beat = beats[seg_idx]
-        dt = t - seg["start"]
-        shot = beat.get("shot", "hero_action")
-        bg_key = beat.get("bg", "bg_1")
-        if bg_key not in ("bg_1", "bg_2", "bg_villain"):
-            bg_key = "bg_1"
+        sc = shots[shot_idx]
+        dt = t - sc["start"]
+        dur = max(0.5, sc["end"] - sc["start"])
+        prog = min(1.0, dt / dur)
+        shot = sc["shot"]
+        shake_x, shake_y = 0, 0
 
-        if shot == "player_card":
-            frame = draw_player_card_frame(plan, t, fonts, bg_blur=bg_cache["bg_1_blur"], dt=min(3.5, dt))
-        elif shot == "hero_intro":
-            frame = bg_cache["bg_1"].copy()
-            zoom = 1.18 + 0.06 * min(1.0, dt / max(1.0, seg["duration"]))
-            draw_puppet(frame, plan["hero"], accent, t, W * 0.69, H * 0.72, zoom, mode="hero", anim_state="drop_throw")
+        if shot == "hero_intro":
+            frame = apply_camera_zoom_pan(bg1_base, 1.04 + 0.08 * prog, pan_x=prog * 45)
+            drop = ease_out_back(min(1.0, dt / 0.45))
+            draw_puppet(frame, plan["hero"], accent, t, W * 0.69, H * 0.72 - (1 - drop) * 320, 1.18 + 0.08 * prog, mode="hero", anim_state="drop_throw")
+            if 1.4 <= dt <= 2.3:
+                bp = (dt - 1.4) / 0.9
+                draw_spinning_batarang(frame, W * 0.74 - bp * W * 0.88, H * 0.56 - math.sin(bp * math.pi) * 140, -bp * 1080, 1.1)
             d = ImageDraw.Draw(frame)
-            s1 = ease_out_cubic(min(1.0, dt / 0.45))
+            s1 = ease_out_cubic(min(1.0, dt / 0.35))
             d.text((int(88 - (1 - s1) * 360), 330), "PLAYER 1", fill=(115, 195, 255, 255), font=fonts["lg"])
             name = str(plan["hero"]["name"])[:14]
             d.text((int(96 - (1 - s1) * 480), 392), name, fill=(0, 0, 0, 210), font=fonts["hero"])
             d.text((int(88 - (1 - s1) * 480), 384), name, fill=(255, 255, 255, 255), font=fonts["hero"])
             d.text((92, 560), str(hud.get("location", "CITY • NIGHT")), fill=(220, 232, 248, 235), font=fonts["md"])
             add_rain_and_mist(frame, seed=7, frame_idx=f)
-        elif shot == "villain_closeup":
-            frame = bg_cache["bg_villain_blur"].copy()
-            zoom = 1.92 + 0.16 * min(1.0, dt / max(1.0, seg["duration"]))
-            draw_puppet(frame, plan["villain"], v_accent, t, W * 0.50, H * 1.18, zoom, mode="closeup", anim_state="villain_laugh")
-        elif shot == "ally_scene":
-            frame = bg_cache["bg_1_police"].copy()
-            draw_puppet(frame, plan["side_char"], accent, t, W * 0.44, H * 0.74, 1.22, mode="hero")
-            add_rain_and_mist(frame, seed=11, frame_idx=f)
-        elif shot == "location_pan":
-            frame = bg_cache[bg_key].copy()
-            if bg_key == "bg_1":
-                add_rain_and_mist(frame, seed=7, frame_idx=f)
-        else:
-            frame = bg_cache[bg_key].copy()
-            draw_puppet(frame, plan["hero"], accent, t, W * 0.56, H * 0.73, 1.22, mode="hero")
-            if 1.5 <= (dt % 6.0) <= 2.3:
-                bp = ((dt % 6.0) - 1.5) / 0.8
-                draw_spinning_batarang(frame, W * 0.62 - bp * W * 0.75, H * 0.54, -bp * 900, 1.0)
-            if bg_key == "bg_1":
-                add_rain_and_mist(frame, seed=7, frame_idx=f)
 
+        elif shot == "player_card":
+            frame = draw_player_card_frame(plan, t, fonts, bg_blur=bg1_blur, dt=dt)
+            if 1.60 <= dt <= 1.82:
+                shake_x = int(math.sin(f * 3.2) * 14)
+                shake_y = int(math.cos(f * 2.9) * 10)
+
+        elif shot == "villain_closeup":
+            frame = apply_camera_zoom_pan(bgv_blur, 1.06 + 0.10 * prog, pan_x=-prog * 35)
+            draw_puppet(frame, plan["villain"], v_accent, t, W * 0.50, H * 1.18, 1.92 + 0.22 * prog, mode="closeup", anim_state="villain_laugh")
+
+        elif shot == "villain_wide":
+            frame = apply_camera_zoom_pan(bgv_base, 1.03 + 0.09 * prog, pan_x=prog * 40)
+            # Animated rising green bubbles overlay
+            bub = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            bd = ImageDraw.Draw(bub)
+            for i in range(6):
+                bx = 240 + (i % 3) * 75 + (1280 if i >= 3 else 0)
+                by = 450 - ((t * (80 + i * 18) + i * 50) % 180)
+                bd.ellipse([bx - 16, by - 16, bx + 16, by + 16], fill=(*v_accent, 140), outline=(220, 255, 220, 180), width=2)
+            frame.alpha_composite(bub)
+            draw_puppet(frame, plan["villain"], v_accent, t, W * 0.50 + math.sin(t * 2.5) * 45, H * 0.74, 1.20 + 0.08 * prog, mode="hero", anim_state="villain_laugh")
+
+        elif shot == "hero_closeup":
+            frame = apply_camera_zoom_pan(bg1_blur, 1.05 + 0.12 * prog, pan_x=prog * 30)
+            flash = 1.0 if (1.2 <= dt <= 1.38) else 0.0
+            draw_puppet(frame, plan["hero"], accent, t, W * 0.50, H * 1.30, 2.05 + 0.20 * prog, mode="closeup", flash=flash)
+            if flash > 0:
+                frame.alpha_composite(Image.new("RGBA", (W, H), (220, 235, 255, 65)))
+            add_rain_and_mist(frame, seed=9, frame_idx=f)
+
+        elif shot == "hero_batarang_rush":
+            frame = apply_camera_zoom_pan(bg1_base, 1.05 + 0.10 * prog, pan_x=-prog * 55)
+            hx = W * 0.65 - prog * 95
+            draw_puppet(frame, plan["hero"], accent, t, hx, H * 0.72, 1.24 + 0.10 * prog, mode="hero", anim_state="drop_throw")
+            if 0.6 <= dt <= 1.8:
+                bp = (dt - 0.6) / 1.2
+                draw_spinning_batarang(frame, hx - bp * W * 0.85, H * 0.54 - math.sin(bp * math.pi) * 120, -bp * 1260, 1.15)
+                if 0.6 <= dt <= 0.78:
+                    shake_x = int(math.sin(f * 3.4) * 12)
+            add_rain_and_mist(frame, seed=7, frame_idx=f)
+
+        elif shot == "ally_scene":
+            frame = apply_camera_zoom_pan(bg1_blur, 1.04 + 0.08 * prog, pan_x=prog * 35)
+            # Alternating flashing red & blue police siren glow
+            siren = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            sd = ImageDraw.Draw(siren)
+            if int(t * 5) % 2 == 0:
+                sd.ellipse([80, H - 520, 680, H + 80], fill=(40, 120, 255, 95))
+            else:
+                sd.ellipse([W - 680, H - 520, W - 80, H + 80], fill=(255, 45, 65, 95))
+            frame.alpha_composite(siren)
+            draw_puppet(frame, plan["side_char"], accent, t, W * 0.44 + math.sin(t * 2.0) * 25, H * 0.74, 1.22 + 0.06 * prog, mode="hero")
+            add_rain_and_mist(frame, seed=11, frame_idx=f)
+
+        elif shot == "cave_intel":
+            frame = apply_camera_zoom_pan(bg2_base, 1.04 + 0.10 * prog, pan_x=-prog * 45)
+            # Animated glowing radar sweep line on the Batcomputer
+            radar = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            rd = ImageDraw.Draw(radar)
+            rcx, rcy = 880, 420
+            ang = t * 3.8
+            rd.line([(rcx, rcy), (rcx + math.cos(ang) * 175, rcy + math.sin(ang) * 175)], fill=(56, 212, 255, 220), width=5)
+            frame.alpha_composite(radar)
+
+        elif shot == "hero_cave_prep":
+            frame = apply_camera_zoom_pan(bg2_base, 1.05 + 0.09 * prog, pan_x=prog * 40)
+            draw_puppet(frame, plan["hero"], (56, 212, 255), t, W * 0.56 - prog * 55, H * 0.74, 1.22 + 0.08 * prog, mode="hero")
+
+        else:
+            # hero_action default
+            frame = apply_camera_zoom_pan(bg1_base, 1.04 + 0.10 * prog, pan_x=prog * 50)
+            draw_puppet(frame, plan["hero"], accent, t, W * 0.54 + math.sin(t * 2.2) * 35, H * 0.73, 1.20 + 0.08 * prog, mode="hero")
+            add_rain_and_mist(frame, seed=7, frame_idx=f)
+
+        # Quick white impact flash on every scene cut (first 0.08s)
+        if dt < 0.08 and shot_idx > 0:
+            fa = int(115 * (1.0 - dt / 0.08))
+            frame.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, fa)))
+
+        # Animated Story Arcade HUD Badges
         if shot not in ("player_card", "hero_intro"):
             d = ImageDraw.Draw(frame)
-            status_lbl = f"STATUS: {str(beat.get('status', 'ACTIVE'))[:18]}"
-            stage_lbl = str(beat.get("stage", "STAGE 01"))[:22]
-            d.rectangle([38, 34, 490, 96], fill=(10, 14, 24, 225), outline=(130, 175, 230, 235), width=3)
-            d.text((60, 50), status_lbl, fill=(*accent, 255), font=fonts["md"])
-            d.rectangle([W - 500, 34, W - 38, 96], fill=(10, 14, 24, 225), outline=(130, 175, 230, 235), width=3)
-            d.text((W - 476, 50), stage_lbl, fill=(235, 245, 255, 255), font=fonts["md"])
+            slide = ease_out_cubic(min(1.0, dt / 0.25))
+            lx = int(38 - (1 - slide) * 420)
+            rx = int(W - 500 + (1 - slide) * 420)
+            d.rectangle([lx, 34, lx + 460, 96], fill=(10, 14, 24, 230), outline=(130, 175, 230, 235), width=3)
+            d.text((lx + 22, 50), f"STATUS: {sc['status'][:18]}", fill=(*accent, 255), font=fonts["md"])
+            d.rectangle([rx, 34, rx + 462, 96], fill=(10, 14, 24, 230), outline=(130, 175, 230, 235), width=3)
+            d.text((rx + 22, 50), sc["stage"][:22], fill=(235, 245, 255, 255), font=fonts["md"])
 
         frame.alpha_composite(vignette)
+
+        if shake_x or shake_y:
+            shaken = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+            shaken.paste(frame, (shake_x, shake_y))
+            frame = shaken
+
         ffmpeg.stdin.write(frame.tobytes())
 
     ffmpeg.stdin.close()
@@ -299,7 +363,6 @@ def upload_video_for_download(video_path: str) -> str:
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     filename = os.path.basename(video_path)
 
-    # 1. Primary: GoFile.io (free, fast, no file-size cap)
     try:
         with open(video_path, "rb") as vf:
             resp = requests.post(
@@ -315,7 +378,6 @@ def upload_video_for_download(video_path: str) -> str:
     except Exception:
         pass
 
-    # 2. Fallback: Litterbox with browser User-Agent
     with open(video_path, "rb") as vf:
         resp = requests.post(
             "https://litterbox.catbox.moe/resources/internals/api.php",
@@ -333,18 +395,18 @@ if __name__ == "__main__":
         if not SCRIPT_TEXT:
             raise RuntimeError("No script text was passed to render_full.py.")
 
-        send_telegram_msg(f"1/3 Generating full voiceover for '{TOPIC}'...")
+        send_telegram_msg(f"1/3 Generating high-energy voiceover for '{TOPIC}'...")
         chunks = chunk_script(SCRIPT_TEXT)
-        timeline = build_voiceover_and_timeline(chunks, "full_voiceover.wav")
-        total_min = round(timeline[-1]["end"] / 60.0, 1)
+        total_duration = build_voiceover(chunks, "full_voiceover.wav")
+        total_min = round(total_duration / 60.0, 1)
 
-        send_telegram_msg(f"2/3 Voiceover ready ({total_min} min). Directing scenes & rendering 1080p video (~6-8 min)...")
+        send_telegram_msg(f"2/3 Voiceover ready ({total_min} min). Cutting into 4-second high-action scenes & rendering 1080p...")
         plan = get_episode_plan(TOPIC, FEEDBACK)
-        beats = direct_scenes(TOPIC, timeline)
+        shots = build_fast_shot_list(total_duration, plan)
 
         safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", TOPIC).strip("_")[:40] or "episode"
         out_mp4 = f"{safe_name}_full.mp4"
-        render_full_episode(plan, timeline, beats, "full_voiceover.wav", out_mp4)
+        render_full_episode(plan, shots, total_duration, "full_voiceover.wav", out_mp4)
 
         send_telegram_msg("3/3 Video finished! Uploading your one-tap download link...")
         download_url = upload_video_for_download(out_mp4)
