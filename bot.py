@@ -6,7 +6,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-import edge_tts
+import wave
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
@@ -45,16 +45,22 @@ SYSTEM_PROMPT = (
     "no timestamps, no section headers, no markdown, and no titles."
 )
 
-VOICE_NAME = "en-US-BrianNeural"
+GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
+VOICE_NAME = "Charon"
+TTS_DIRECTOR_CUE = (
+    "Dark comic-book narrator, tight tension, crisp pauses, subtle smirk on irony, "
+    "natural breath, no rush, no flat newsreader tone."
+)
 
 
-def call_with_retry(fn, max_retries: int = 4):
-    delays = [5, 10, 20, 30]
-    for attempt in range(max_retries + 1):
+def call_with_retry(fn, delays=None):
+    if delays is None:
+        delays = [15, 30, 60, 90]
+    for attempt in range(len(delays) + 1):
         try:
             return fn()
         except genai_errors.APIError as e:
-            if e.code in (429, 500, 503, 504) and attempt < max_retries:
+            if e.code in (429, 500, 503, 504) and attempt < len(delays):
                 time.sleep(delays[attempt])
                 continue
             raise
@@ -84,7 +90,7 @@ def analyze_reference_image_sync(img_bytes: bytes, caption: str) -> str:
         )
         return resp.text.strip()
 
-    return call_with_retry(_call, max_retries=2)
+    return call_with_retry(_call, delays=[5, 10, 20])
 
 
 def trigger_github_workflow_sync(workflow_file: str, inputs: dict):
@@ -135,6 +141,43 @@ def trigger_full_render_sync(chat_id: int, topic: str, script_text: str, feedbac
     )
 
 
+def chunk_script_for_tts(text: str, max_chars: int = 750) -> list[str]:
+    paragraphs = [p.strip() for p in text.split("\n") if p.strip()]
+    chunks, current = [], ""
+    for para in paragraphs:
+        if len(current) + len(para) + 1 <= max_chars:
+            current = f"{current}\n{para}".strip()
+        else:
+            if current:
+                chunks.append(current)
+            if len(para) <= max_chars:
+                current = para
+            else:
+                current = ""
+                for s in re.split(r"(?<=[.!?])\s+", para):
+                    if len(current) + len(s) + 1 <= max_chars:
+                        current = f"{current} {s}".strip()
+                    else:
+                        if current:
+                            chunks.append(current)
+                        current = s
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def pcm_to_wav_bytes(pcm_data: bytes, filename: str, sample_rate: int = 24000) -> io.BytesIO:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_data)
+    buf.seek(0)
+    buf.name = filename
+    return buf
+
+
 def generate_script_sync(topic: str) -> str:
     models_to_try = ["gemini-helium", "gemini-3.5-flash-lite"]
     last_error = None
@@ -143,18 +186,39 @@ def generate_script_sync(topic: str) -> str:
             def _call():
                 response = client.models.generate_content(
                     model=model_name,
-                    contents=f"Write a complete 10-minute (1,500-1,700 word) Behind the Mask script about: {topic}",
+                    contents=f"Write a complete 10-minute (1,450-1,650 word) Behind the Mask script about: {topic}",
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM_PROMPT,
                         max_output_tokens=4096,
                     ),
                 )
                 return response.text.strip()
-            return call_with_retry(_call, max_retries=2)
+            return call_with_retry(_call, delays=[5, 10, 20])
         except Exception as e:
             last_error = e
             continue
     raise last_error
+
+
+def generate_gemini_tts_chunk_sync(text_chunk: str) -> bytes:
+    prompt = f"Performance direction: {TTS_DIRECTOR_CUE}\n\nRead this narration:\n{text_chunk}"
+
+    def _call():
+        tts_response = client.models.generate_content(
+            model=GEMINI_TTS_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE_NAME)
+                    )
+                ),
+            ),
+        )
+        return tts_response.candidates[0].content.parts[0].inline_data.data
+
+    return call_with_retry(_call)
 
 
 async def handle_storyboard_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -297,7 +361,7 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         combined = build_combined_feedback(chat_id)
         status = await query.message.reply_text(
             f"Starting FULL 10-minute render for '{draft['topic']}' on GitHub Actions!\n"
-            "I'll text you progress updates and drop the MP4 download link here in ~8-10 minutes."
+            "I'll text you progress updates and drop the MP4 download link here when it's done."
         )
         try:
             await asyncio.to_thread(
@@ -345,20 +409,25 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         script, topic, safe_name = draft["script"], draft["topic"], draft["safe_name"]
-        status = await query.message.reply_text("Generating full voiceover with Edge-TTS (~10 sec)...")
+        chunks = chunk_script_for_tts(script)
+        status = await query.message.reply_text(f"Generating Gemini voiceover (0/{len(chunks)} chunks)...")
 
+        all_pcm = bytearray()
+        silence_gap = b"\x00" * int(24000 * 2 * 0.25)
         try:
-            comm = edge_tts.Communicate(script, VOICE_NAME)
-            mp3_buf = io.BytesIO()
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    mp3_buf.write(chunk["data"])
-            mp3_buf.seek(0)
-            mp3_buf.name = f"{safe_name}_voiceover.mp3"
+            for i, chunk in enumerate(chunks, start=1):
+                pcm_bytes = await asyncio.to_thread(generate_gemini_tts_chunk_sync, chunk)
+                all_pcm.extend(pcm_bytes)
+                if i < len(chunks):
+                    all_pcm.extend(silence_gap)
+                    await asyncio.sleep(2.0)
+                if i % 2 == 0 or i == len(chunks):
+                    await status.edit_text(f"Generating Gemini voiceover ({i}/{len(chunks)} chunks)...")
 
+            wav_file = pcm_to_wav_bytes(bytes(all_pcm), f"{safe_name}_voiceover.wav")
             await context.bot.send_audio(
                 chat_id=chat_id,
-                audio=mp3_buf,
+                audio=wav_file,
                 title=f"Behind The Mask - {topic}",
                 reply_markup=InlineKeyboardMarkup(
                     [[InlineKeyboardButton("Render Full 10-Min Video", callback_data="render_full")]]
