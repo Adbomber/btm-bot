@@ -6,12 +6,9 @@ import re
 import time
 import urllib.error
 import urllib.request
-import numpy as np
-import soundfile as sf
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
-from kokoro import KPipeline
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
@@ -46,18 +43,6 @@ SYSTEM_PROMPT = (
     "Output ONLY the raw spoken narration in clean paragraphs—no stage directions, "
     "no timestamps, no section headers, no markdown, and no titles."
 )
-
-KOKORO_LANG = "a"
-KOKORO_VOICE = "am_onyx"
-KOKORO_SPEED = 1.04
-_KOKORO_PIPE = None
-
-
-def get_kokoro_pipeline() -> KPipeline:
-    global _KOKORO_PIPE
-    if _KOKORO_PIPE is None:
-        _KOKORO_PIPE = KPipeline(lang_code=KOKORO_LANG)
-    return _KOKORO_PIPE
 
 
 def call_with_retry(fn, delays=None):
@@ -149,7 +134,7 @@ def trigger_full_render_sync(chat_id: int, topic: str, script_text: str, feedbac
 
 
 def generate_script_sync(topic: str) -> str:
-    models_to_try = ["gemini-helium", "gemini-3.5-flash-lite"]
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
     last_error = None
     for model_name in models_to_try:
         try:
@@ -168,27 +153,6 @@ def generate_script_sync(topic: str) -> str:
             last_error = e
             continue
     raise last_error
-
-
-def generate_kokoro_wav_sync(script: str, filename: str) -> io.BytesIO:
-    pipe = get_kokoro_pipeline()
-    samples = []
-    silence = np.zeros(int(24000 * 0.25), dtype=np.float32)
-    paragraphs = [p.strip() for p in script.split("\n") if p.strip()]
-    for idx, para in enumerate(paragraphs):
-        for _, _, audio in pipe(para, voice=KOKORO_VOICE, speed=KOKORO_SPEED):
-            if audio is not None:
-                arr = audio.detach().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
-                samples.append(arr.astype(np.float32))
-        if idx < len(paragraphs) - 1:
-            samples.append(silence)
-
-    merged = np.concatenate(samples) if samples else np.zeros(1, dtype=np.float32)
-    buf = io.BytesIO()
-    sf.write(buf, merged, 24000, format="WAV")
-    buf.seek(0)
-    buf.name = filename
-    return buf
 
 
 async def handle_storyboard_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -292,17 +256,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     txt_file.name = f"{safe_name}_script.txt"
 
     buttons = [
-        [
-            InlineKeyboardButton("Render Full 10-Min Video", callback_data="render_full"),
-        ],
+        [InlineKeyboardButton("Render Full 10-Min Video", callback_data="render_full")],
         [
             InlineKeyboardButton("Generate Storyboard", callback_data="render_storyboard"),
             InlineKeyboardButton("Render 10s Motion", callback_data="render_test"),
         ],
-        [
-            InlineKeyboardButton("Voiceover Only", callback_data="approve"),
-            InlineKeyboardButton("Redo Script", callback_data="redo"),
-        ],
+        [InlineKeyboardButton("Redo Script", callback_data="redo")],
     ]
 
     await status.delete()
@@ -370,33 +329,6 @@ async def handle_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.message.reply_text(
             "Reply with what you want changed (e.g., 'panel 2 villain should be Bane, panel 4 should be an alley') and I'll update it right away."
         )
-        return
-
-    if query.data == "approve":
-        draft = DRAFT_SCRIPTS.get(chat_id)
-        if not draft or not draft.get("script"):
-            await query.message.reply_text("No script found—send a topic (without /sb or /v) first.")
-            return
-
-        script, topic, safe_name = draft["script"], draft["topic"], draft["safe_name"]
-        status = await query.message.reply_text("Generating free Kokoro voiceover...")
-        try:
-            wav_file = await asyncio.to_thread(
-                generate_kokoro_wav_sync, script, f"{safe_name}_voiceover.wav"
-            )
-            await context.bot.send_audio(
-                chat_id=chat_id,
-                audio=wav_file,
-                title=f"Behind The Mask - {topic}",
-                reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("Render Full 10-Min Video", callback_data="render_full")]]
-                ),
-                write_timeout=180,
-                read_timeout=180,
-            )
-            await status.delete()
-        except Exception as e:
-            await status.edit_text(f"Error generating voiceover: {e}")
 
 
 def main():
