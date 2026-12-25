@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -6,7 +7,6 @@ import re
 import subprocess
 import time
 import wave
-import edge_tts
 import numpy as np
 import requests
 from google import genai
@@ -38,10 +38,15 @@ FEEDBACK = os.environ.get("FEEDBACK", "").strip()
 SCRIPT_TEXT = os.environ.get("SCRIPT_TEXT", "").strip()
 
 FPS = 24
-MAX_SCENE_SEC = 4.5  # Hard cap: never stay on one scene longer than 4.5 seconds
-VOICE_NAME = "en-US-BrianNeural"
-VOICE_RATE = "+12%"
-VOICE_PITCH = "+2Hz"
+MAX_SCENE_SEC = 4.5
+GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
+VOICE_NAME = "Charon"
+TTS_CACHE_DIR = "tts_cache"
+TTS_PACE_SEC = 2.0
+TTS_DIRECTOR_CUE = (
+    "Dark comic-book narrator, tight tension, crisp pauses, subtle smirk on irony, "
+    "natural breath, no rush, no flat newsreader tone."
+)
 
 client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
 
@@ -54,19 +59,20 @@ def send_telegram_msg(text: str):
         pass
 
 
-def call_with_retry(fn, max_retries: int = 4):
-    delays = [5, 10, 20, 30]
-    for attempt in range(max_retries + 1):
+def call_with_retry(fn, delays=None):
+    if delays is None:
+        delays = [15, 30, 60, 90]
+    for attempt in range(len(delays) + 1):
         try:
             return fn()
         except genai_errors.APIError as e:
-            if e.code in (429, 500, 503, 504) and attempt < max_retries:
+            if e.code in (429, 500, 503, 504) and attempt < len(delays):
                 time.sleep(delays[attempt])
                 continue
             raise
 
 
-def chunk_script(text: str, max_chars: int = 600) -> list[str]:
+def chunk_script(text: str, max_chars: int = 750) -> list[str]:
     paragraphs = [p.strip() for p in text.split("\n") if p.strip()]
     chunks, current = [], ""
     for para in paragraphs:
@@ -91,56 +97,89 @@ def chunk_script(text: str, max_chars: int = 600) -> list[str]:
     return chunks
 
 
-def generate_tts_chunk(text_chunk: str) -> bytes:
-    tmp_mp3 = "tmp_chunk.mp3"
+def _chunk_cache_path(index: int, text_chunk: str) -> str:
+    os.makedirs(TTS_CACHE_DIR, exist_ok=True)
+    payload = f"{GEMINI_TTS_MODEL}|{VOICE_NAME}|{TTS_DIRECTOR_CUE}|{text_chunk}".encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()[:12]
+    return os.path.join(TTS_CACHE_DIR, f"chunk_{index:03d}_{digest}.pcm")
 
-    async def _save():
-        comm = edge_tts.Communicate(
-            text_chunk, VOICE_NAME, rate=VOICE_RATE, pitch=VOICE_PITCH
+
+def generate_tts_chunk(text_chunk: str, index: int = 0) -> bytes:
+    cache_path = _chunk_cache_path(index, text_chunk)
+    if os.path.exists(cache_path):
+        with open(cache_path, "rb") as cf:
+            return cf.read()
+
+    prompt = f"Performance direction: {TTS_DIRECTOR_CUE}\n\nRead this narration:\n{text_chunk}"
+
+    def _call():
+        resp = client.models.generate_content(
+            model=GEMINI_TTS_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                            voice_name=VOICE_NAME
+                        )
+                    )
+                ),
+            ),
         )
-        await comm.save(tmp_mp3)
+        return resp.candidates[0].content.parts[0].inline_data.data
 
-    asyncio.run(_save())
-    pcm = subprocess.check_output(
-        [
-            "ffmpeg", "-y", "-i", tmp_mp3,
-            "-f", "s16le", "-acodec", "pcm_s16le",
-            "-ar", "24000", "-ac", "1", "-",
-        ],
-        stderr=subprocess.DEVNULL,
-    )
+    pcm = call_with_retry(_call)
+    with open(cache_path, "wb") as cf:
+        cf.write(pcm)
     return pcm
 
 
+def polish_voiceover_wav(raw_wav: str, out_wav: str):
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", raw_wav,
+            "-af",
+            "highpass=f=70,lowshelf=g=3:f=180,acompressor=threshold=-18dB:ratio=3:attack=15:release=120,loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-ar", "24000", "-ac", "1", out_wav,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def build_voiceover(chunks: list[str], wav_path: str) -> float:
-    """Generates punchy neural TTS and returns exact total audio duration in seconds."""
     all_pcm = bytearray()
     sample_rate = 24000
-    gap_sec = 0.22  # Tighter pauses for faster YouTube pacing
+    gap_sec = 0.25
     gap_bytes = b"\x00" * int(sample_rate * 2 * gap_sec)
 
     for idx, chunk in enumerate(chunks):
-        pcm = generate_tts_chunk(chunk)
+        pcm = generate_tts_chunk(chunk, index=idx)
         all_pcm.extend(pcm)
         if idx < len(chunks) - 1:
             all_pcm.extend(gap_bytes)
+            time.sleep(TTS_PACE_SEC)
 
-    with wave.open(wav_path, "wb") as wf:
+    raw_wav = "raw_voiceover.wav"
+    with wave.open(raw_wav, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
         wf.writeframes(bytes(all_pcm))
 
-    return len(all_pcm) / (sample_rate * 2)
+    polish_voiceover_wav(raw_wav, wav_path)
+
+    with wave.open(wav_path, "rb") as wf:
+        return wf.getnframes() / wf.getframerate()
 
 
 def build_fast_shot_list(total_duration: float, plan: dict) -> list[dict]:
-    """Splits the entire video into 3.5s-4.5s micro-scenes so nothing EVER stays static."""
     shots = []
     cursor = 0.0
     idx = 0
 
-    # High-energy shot rotation (never repeats back-to-back)
     rotation = [
         ("hero_action", "bg_1", "ON PATROL"),
         ("villain_closeup", "bg_villain", "THREAT ACTIVE"),
@@ -181,7 +220,6 @@ def build_fast_shot_list(total_duration: float, plan: dict) -> list[dict]:
 
 
 def apply_camera_zoom_pan(img: Image.Image, zoom: float, pan_x: float = 0.0, pan_y: float = 0.0) -> Image.Image:
-    """Smooth 2.5D camera push-in / pan so even establishing shots are 100% alive."""
     if zoom <= 1.001 and abs(pan_x) < 1 and abs(pan_y) < 1:
         return img
     zw = int(W * zoom)
@@ -205,7 +243,6 @@ def render_full_episode(plan: dict, shots: list[dict], total_duration: float, wa
     )
     v_accent = hex_to_rgb(bg_villain_cfg.get("accent", "#39ff6a"))
 
-    # Pre-render base layers for speed, then animate camera/lighting/props live every frame
     bg1_base = build_scene_background(plan["bg_1"])
     bg2_base = build_scene_background(plan["bg_2"])
     bgv_base = build_scene_background(bg_villain_cfg)
@@ -268,7 +305,6 @@ def render_full_episode(plan: dict, shots: list[dict], total_duration: float, wa
 
         elif shot == "villain_wide":
             frame = apply_camera_zoom_pan(bgv_base, 1.03 + 0.09 * prog, pan_x=prog * 40)
-            # Animated rising green bubbles overlay
             bub = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             bd = ImageDraw.Draw(bub)
             for i in range(6):
@@ -299,7 +335,6 @@ def render_full_episode(plan: dict, shots: list[dict], total_duration: float, wa
 
         elif shot == "ally_scene":
             frame = apply_camera_zoom_pan(bg1_blur, 1.04 + 0.08 * prog, pan_x=prog * 35)
-            # Alternating flashing red & blue police siren glow
             siren = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             sd = ImageDraw.Draw(siren)
             if int(t * 5) % 2 == 0:
@@ -312,7 +347,6 @@ def render_full_episode(plan: dict, shots: list[dict], total_duration: float, wa
 
         elif shot == "cave_intel":
             frame = apply_camera_zoom_pan(bg2_base, 1.04 + 0.10 * prog, pan_x=-prog * 45)
-            # Animated glowing radar sweep line on the Batcomputer
             radar = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             rd = ImageDraw.Draw(radar)
             rcx, rcy = 880, 420
@@ -325,17 +359,14 @@ def render_full_episode(plan: dict, shots: list[dict], total_duration: float, wa
             draw_puppet(frame, plan["hero"], (56, 212, 255), t, W * 0.56 - prog * 55, H * 0.74, 1.22 + 0.08 * prog, mode="hero")
 
         else:
-            # hero_action default
             frame = apply_camera_zoom_pan(bg1_base, 1.04 + 0.10 * prog, pan_x=prog * 50)
             draw_puppet(frame, plan["hero"], accent, t, W * 0.54 + math.sin(t * 2.2) * 35, H * 0.73, 1.20 + 0.08 * prog, mode="hero")
             add_rain_and_mist(frame, seed=7, frame_idx=f)
 
-        # Quick white impact flash on every scene cut (first 0.08s)
         if dt < 0.08 and shot_idx > 0:
             fa = int(115 * (1.0 - dt / 0.08))
             frame.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, fa)))
 
-        # Animated Story Arcade HUD Badges
         if shot not in ("player_card", "hero_intro"):
             d = ImageDraw.Draw(frame)
             slide = ease_out_cubic(min(1.0, dt / 0.25))
@@ -395,12 +426,12 @@ if __name__ == "__main__":
         if not SCRIPT_TEXT:
             raise RuntimeError("No script text was passed to render_full.py.")
 
-        send_telegram_msg(f"1/3 Generating high-energy voiceover for '{TOPIC}'...")
+        send_telegram_msg(f"1/3 Generating Gemini voiceover for '{TOPIC}'...")
         chunks = chunk_script(SCRIPT_TEXT)
         total_duration = build_voiceover(chunks, "full_voiceover.wav")
         total_min = round(total_duration / 60.0, 1)
 
-        send_telegram_msg(f"2/3 Voiceover ready ({total_min} min). Cutting into 4-second high-action scenes & rendering 1080p...")
+        send_telegram_msg(f"2/3 Voiceover ready ({total_min} min). Cutting into <=4.5s scenes & rendering 1080p...")
         plan = get_episode_plan(TOPIC, FEEDBACK)
         shots = build_fast_shot_list(total_duration, plan)
 
