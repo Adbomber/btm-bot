@@ -22,17 +22,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install System Dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
       - name: Install Python Packages
-        run: pip install google-genai pillow numpy requests
+        run: pip install google-genai pillow numpy requests kokoro soundfile
       - name: Restore TTS Cache
         uses: actions/cache@v4
         with:
           path: tts_cache
-          key: tts-${{ github.run_id }}
+          key: tts-kokoro-${{ github.run_id }}
           restore-keys: |
-            tts-
+            tts-kokoro-
       - name: Render Full Episode & Send Link
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
