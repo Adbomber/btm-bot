@@ -1,4 +1,4 @@
-name: Render Full 10-Min Video
+name: Render 10s Test
 on:
   workflow_dispatch:
     inputs:
@@ -9,14 +9,13 @@ on:
       feedback:
         required: false
         default: ""
-      script_text:
+      mode:
         required: false
-        default: ""
+        default: "storyboard"
 
 jobs:
-  render_full:
+  render:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,12 +25,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install Python Packages
         run: pip install google-genai pillow numpy requests
-      - name: Render Full Episode & Send Link
+      - name: Render & Send to Telegram
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           CHAT_ID: ${{ github.event.inputs.chat_id }}
           TOPIC: ${{ github.event.inputs.topic }}
           FEEDBACK: ${{ github.event.inputs.feedback }}
-          SCRIPT_TEXT: ${{ github.event.inputs.script_text }}
-        run: python render_full.py
+          MODE: ${{ github.event.inputs.mode }}
+        run: python render_test.py
