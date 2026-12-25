@@ -40,8 +40,8 @@ SCRIPT_TEXT = os.environ.get("SCRIPT_TEXT", "").strip()
 
 FPS = 24
 MAX_SCENE_SEC = 4.5
-KOKORO_LANG = "a"          # American English
-KOKORO_VOICE = "am_onyx"   # Deep male narrator (or "am_michael", "bm_george")
+KOKORO_LANG = "a"
+KOKORO_VOICE = "am_onyx"
 KOKORO_SPEED = 1.04
 TTS_CACHE_DIR = "tts_cache"
 SAMPLE_RATE = 24000
