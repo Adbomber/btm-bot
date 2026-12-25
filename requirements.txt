@@ -1,5 +1,2 @@
 python-telegram-bot
 google-genai
-kokoro
-soundfile
-numpy
