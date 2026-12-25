@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import json
 import math
@@ -9,9 +8,11 @@ import time
 import wave
 import numpy as np
 import requests
+import soundfile as sf
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
+from kokoro import KPipeline
 from PIL import Image, ImageDraw
 
 from render_test import (
@@ -39,16 +40,21 @@ SCRIPT_TEXT = os.environ.get("SCRIPT_TEXT", "").strip()
 
 FPS = 24
 MAX_SCENE_SEC = 4.5
-GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
-VOICE_NAME = "Charon"
+KOKORO_LANG = "a"          # American English
+KOKORO_VOICE = "am_onyx"   # Deep male narrator (or "am_michael", "bm_george")
+KOKORO_SPEED = 1.04
 TTS_CACHE_DIR = "tts_cache"
-TTS_PACE_SEC = 2.0
-TTS_DIRECTOR_CUE = (
-    "Dark comic-book narrator, tight tension, crisp pauses, subtle smirk on irony, "
-    "natural breath, no rush, no flat newsreader tone."
-)
+SAMPLE_RATE = 24000
 
 client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
+_KOKORO_PIPE = None
+
+
+def get_kokoro_pipeline() -> KPipeline:
+    global _KOKORO_PIPE
+    if _KOKORO_PIPE is None:
+        _KOKORO_PIPE = KPipeline(lang_code=KOKORO_LANG)
+    return _KOKORO_PIPE
 
 
 def send_telegram_msg(text: str):
@@ -61,7 +67,7 @@ def send_telegram_msg(text: str):
 
 def call_with_retry(fn, delays=None):
     if delays is None:
-        delays = [15, 30, 60, 90]
+        delays = [10, 20, 40, 60]
     for attempt in range(len(delays) + 1):
         try:
             return fn()
@@ -99,7 +105,7 @@ def chunk_script(text: str, max_chars: int = 750) -> list[str]:
 
 def _chunk_cache_path(index: int, text_chunk: str) -> str:
     os.makedirs(TTS_CACHE_DIR, exist_ok=True)
-    payload = f"{GEMINI_TTS_MODEL}|{VOICE_NAME}|{TTS_DIRECTOR_CUE}|{text_chunk}".encode("utf-8")
+    payload = f"kokoro|{KOKORO_LANG}|{KOKORO_VOICE}|{KOKORO_SPEED}|{text_chunk}".encode("utf-8")
     digest = hashlib.sha256(payload).hexdigest()[:12]
     return os.path.join(TTS_CACHE_DIR, f"chunk_{index:03d}_{digest}.pcm")
 
@@ -110,26 +116,21 @@ def generate_tts_chunk(text_chunk: str, index: int = 0) -> bytes:
         with open(cache_path, "rb") as cf:
             return cf.read()
 
-    prompt = f"Performance direction: {TTS_DIRECTOR_CUE}\n\nRead this narration:\n{text_chunk}"
+    pipe = get_kokoro_pipeline()
+    samples = []
+    for _, _, audio in pipe(text_chunk, voice=KOKORO_VOICE, speed=KOKORO_SPEED):
+        if audio is not None:
+            arr = audio.detach().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
+            samples.append(arr.astype(np.float32))
 
-    def _call():
-        resp = client.models.generate_content(
-            model=GEMINI_TTS_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(
-                    voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                            voice_name=VOICE_NAME
-                        )
-                    )
-                ),
-            ),
-        )
-        return resp.candidates[0].content.parts[0].inline_data.data
+    if samples:
+        merged = np.concatenate(samples)
+    else:
+        merged = np.zeros(1, dtype=np.float32)
 
-    pcm = call_with_retry(_call)
+    clipped = np.clip(merged, -1.0, 1.0)
+    pcm = (clipped * 32767.0).astype(np.int16).tobytes()
+
     with open(cache_path, "wb") as cf:
         cf.write(pcm)
     return pcm
@@ -141,7 +142,7 @@ def polish_voiceover_wav(raw_wav: str, out_wav: str):
             "ffmpeg", "-y", "-i", raw_wav,
             "-af",
             "highpass=f=70,lowshelf=g=3:f=180,acompressor=threshold=-18dB:ratio=3:attack=15:release=120,loudnorm=I=-16:TP=-1.5:LRA=11",
-            "-ar", "24000", "-ac", "1", out_wav,
+            "-ar", str(SAMPLE_RATE), "-ac", "1", out_wav,
         ],
         check=True,
         stdout=subprocess.DEVNULL,
@@ -151,22 +152,20 @@ def polish_voiceover_wav(raw_wav: str, out_wav: str):
 
 def build_voiceover(chunks: list[str], wav_path: str) -> float:
     all_pcm = bytearray()
-    sample_rate = 24000
     gap_sec = 0.25
-    gap_bytes = b"\x00" * int(sample_rate * 2 * gap_sec)
+    gap_bytes = b"\x00" * int(SAMPLE_RATE * 2 * gap_sec)
 
     for idx, chunk in enumerate(chunks):
         pcm = generate_tts_chunk(chunk, index=idx)
         all_pcm.extend(pcm)
         if idx < len(chunks) - 1:
             all_pcm.extend(gap_bytes)
-            time.sleep(TTS_PACE_SEC)
 
     raw_wav = "raw_voiceover.wav"
     with wave.open(raw_wav, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
+        wf.setframerate(SAMPLE_RATE)
         wf.writeframes(bytes(all_pcm))
 
     polish_voiceover_wav(raw_wav, wav_path)
@@ -426,7 +425,7 @@ if __name__ == "__main__":
         if not SCRIPT_TEXT:
             raise RuntimeError("No script text was passed to render_full.py.")
 
-        send_telegram_msg(f"1/3 Generating Gemini voiceover for '{TOPIC}'...")
+        send_telegram_msg(f"1/3 Generating free Kokoro voiceover for '{TOPIC}'...")
         chunks = chunk_script(SCRIPT_TEXT)
         total_duration = build_voiceover(chunks, "full_voiceover.wav")
         total_min = round(total_duration / 60.0, 1)
