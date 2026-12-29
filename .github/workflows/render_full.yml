@@ -89,15 +89,15 @@ jobs:
 
       - name: Find Engine Directory
         run: |
-          find . -name package.json -not -path '*/node_modules/*' > found_packages.txt
-          PKG=$(head -n 1 found_packages.txt)
+          find . -name render-chunk.mjs -not -path '*/node_modules/*' > found_engines.txt
+          PKG=$(head -n 1 found_engines.txt)
           if [ -z "$PKG" ]; then
-            echo "::error::No package.json found in the repository. Contents of found_packages.txt:"
-            cat found_packages.txt
+            echo "::error::No render-chunk.mjs found in the repository. Contents of found_engines.txt:"
+            cat found_engines.txt
             exit 1
           fi
-          echo "All package.json files found:"
-          cat found_packages.txt
+          echo "All render-chunk.mjs files found:"
+          cat found_engines.txt
           DIR=$(cd "$(dirname "$PKG")" && pwd)
           if [ -z "$DIR" ] || [ ! -d "$DIR" ]; then
             echo "::error::ENGINE_DIR resolved empty or invalid for $PKG"
