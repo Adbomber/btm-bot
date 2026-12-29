@@ -1,0 +1,67 @@
+name: Render Full Episode
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Episode title
+        required: true
+        type: string
+      script:
+        description: Scene script with BADGE:, VO:, VISUAL:, BANNER:, SFX: lines per scene (blank line between scenes)
+        required: true
+        type: string
+      voice:
+        description: Optional edge-tts voice name
+        required: false
+        default: en-US-GuyNeural
+        type: string
+      speed:
+        description: Optional edge-tts speaking rate, for example +25% or -10%
+        required: false
+        default: '+0%'
+        type: string
+      chat_id:
+        description: Optional Telegram chat id
+        required: false
+        default: ''
+        type: string
+      topic:
+        description: Optional topic
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+
+      - name: Install Python packages
+        run: pip install "numpy" "pillow>=10.1" edge-tts
+
+      - name: Render episode
+        env:
+          TITLE: ${{ inputs.title }}
+          SCRIPT_TEXT: ${{ inputs.script }}
+        run: python scripts/render_episode.py
+
+      - name: Upload output.mp4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: output-mp4
+          path: output.mp4
+          if-no-files-found: error
+          retention-days: 7
