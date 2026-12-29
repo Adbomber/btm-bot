@@ -1,4 +1,4 @@
-name: Render Full Episode
+name: Deploy Prod
 
 on:
   workflow_dispatch:
