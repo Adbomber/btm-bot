@@ -119,6 +119,61 @@ jobs:
           echo "After patch, /workspace references in $ENGINE_DIR:"
           grep -rn "/workspace" "$ENGINE_DIR" --include='*.py' --include='*.sh' --include='*.mjs' || echo "none remaining"
 
+          if [ -f "$ENGINE_DIR/prep_audio.py" ]; then
+            cp "$ENGINE_DIR/prep_audio.py" /tmp/prep_audio.orig.py
+            python3 - "$ENGINE_DIR/prep_audio.py" <<'PY'
+          import os, re, subprocess, sys
+          path = sys.argv[1]
+          src = open(path, encoding='utf-8').read()
+          orig = src
+
+          # 1. Ensure 'import os' exists (placed after any __future__ imports).
+          if not re.search(r'^import os\s*$', src, re.M):
+              lines = src.split('\n')
+              idx = 0
+              for i, line in enumerate(lines):
+                  if line.startswith('from __future__'):
+                      idx = i + 1
+              lines.insert(idx, 'import os')
+              src = '\n'.join(lines)
+              print('Injected: import os')
+
+          # 2. Resolve './btm-voice/<file>' relative to this script's location.
+          #    Matches the full quoted literal so the closing quote and paren stay balanced.
+          new_src, n = re.subn(
+              r"'\./btm-voice/([^']*)'",
+              lambda m: "os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'btm-voice', '" + m.group(1) + "')",
+              src)
+          src = new_src
+          print(f'Rewrote {n} btm-voice path literal(s)')
+
+          # 3. Debug print of CWD before the first ffmpeg call site.
+          lines = src.split('\n')
+          for i, line in enumerate(lines):
+              stripped = line.lstrip()
+              if 'ffmpeg' in stripped and not stripped.startswith('#') and not stripped.startswith(('"', "'")):
+                  indent = line[:len(line) - len(stripped)]
+                  lines.insert(i, indent + 'print(f"DEBUG: CWD is {os.getcwd()}")')
+                  print(f'Inserted CWD debug print before line {i + 1}')
+                  break
+          else:
+              print('No ffmpeg call site found; CWD debug print not inserted')
+          src = '\n'.join(lines)
+
+          if src != orig:
+              open(path, 'w', encoding='utf-8').write(src)
+              check = subprocess.run([sys.executable, '-m', 'py_compile', path], capture_output=True, text=True)
+              if check.returncode != 0:
+                  print('py_compile failed; restoring original file')
+                  print(check.stderr)
+                  open(path, 'w', encoding='utf-8').write(orig)
+              else:
+                  print('prep_audio.py patched and compiles')
+          else:
+              print('No changes applied to prep_audio.py')
+          PY
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
