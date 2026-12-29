@@ -226,6 +226,11 @@ jobs:
           echo "--- ls -la of ENGINE_DIR ---"
           ls -la "$ENGINE_DIR" || true
 
+      - name: Generate Audio Assets
+        run: |
+          mkdir -p btm-voice
+          python -c "from scripts.episode.voice import synth_line; synth_line('''$SCRIPT_TEXT''', 'btm-voice/symbiote-part2-raw')"
+
       - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
         env:
           VO_ENGINE: ${{ steps.vo.outputs.engine }}
