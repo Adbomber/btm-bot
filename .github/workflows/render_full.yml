@@ -227,9 +227,46 @@ jobs:
           ls -la "$ENGINE_DIR" || true
 
       - name: Generate Audio Assets
+        env:
+          SCRIPT_TEXT: ${{ inputs.script }}
         run: |
           mkdir -p btm-voice
-          python -c "from scripts.episode.voice import synth_line; synth_line('''$SCRIPT_TEXT''', 'btm-voice/symbiote-part2-raw')"
+          PYCODE=$(cat <<'PY'
+          import os, re, subprocess, sys
+          from scripts.episode.voice import synth_line
+
+          text = os.environ['SCRIPT_TEXT']
+          vo_lines = []
+          for line in text.splitlines():
+              m = re.match(r'^\s*VO:\s*(.+?)\s*$', line)
+              if m:
+                  vo_lines.append(m.group(1))
+          if not vo_lines:
+              sys.exit('ERROR: no VO: lines found in script input')
+          vo_text = ' '.join(vo_lines)
+          print(f'VO lines: {len(vo_lines)}, characters: {len(vo_text)}')
+
+          stem = 'btm-voice/symbiote-part2-raw'
+          mp3 = stem + '.mp3'
+          espeak = stem + '_espeak.wav'
+          synth_line(vo_text, stem)
+
+          # edge-tts failed and synth_line fell back to espeak-ng (wav only).
+          # Re-encode to mp3 so prep_audio.py receives a valid MPEG file.
+          if os.path.exists(espeak):
+              if os.path.exists(mp3):
+                  os.remove(mp3)
+              subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', espeak,
+                              '-codec:a', 'libmp3lame', '-q:a', '2', mp3], check=True)
+              print('edge-tts failed; encoded espeak wav to mp3')
+
+          if not os.path.exists(mp3) or os.path.getsize(mp3) == 0:
+              sys.exit('ERROR: btm-voice/symbiote-part2-raw.mp3 is missing or empty')
+          print(f'{mp3} size: {os.path.getsize(mp3)} bytes')
+          PY
+          )
+          python -c "$PYCODE"
+          ls -lh btm-voice/
 
       - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
         env:
