@@ -215,6 +215,17 @@ jobs:
             echo "engine=edge" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Diagnostic - locate btm-voice and prep_audio.py
+        run: |
+          echo "--- CWD: $(pwd) ---"
+          echo "--- ENGINE_DIR: $ENGINE_DIR ---"
+          echo "--- find btm-voice dirs and prep_audio.py (depth 6) ---"
+          find . -maxdepth 6 \( -name btm-voice -type d -o -name prep_audio.py \) -print || true
+          echo "--- ls -R of ENGINE_DIR/../../ ---"
+          ls -R "$ENGINE_DIR/../../" || true
+          echo "--- ls -la of ENGINE_DIR ---"
+          ls -la "$ENGINE_DIR" || true
+
       - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
         env:
           VO_ENGINE: ${{ steps.vo.outputs.engine }}
