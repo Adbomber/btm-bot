@@ -65,6 +65,9 @@ jobs:
           echo "Kit ready at btm-video-kit/engine/full"
           ls -la btm-video-kit/engine/full
 
+      - name: Debug - list btm-video-kit file tree
+        run: ls -R btm-video-kit
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
