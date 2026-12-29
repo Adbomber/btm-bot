@@ -231,29 +231,20 @@ jobs:
           SCRIPT_TEXT: ${{ inputs.script }}
         run: |
           mkdir -p btm-voice
-          python3 - <<'PY'
+          PYCODE=$(cat <<'PY'
           import os, re, subprocess, sys
           from scripts.episode.voice import synth_line
 
-          # Matches VO markers with optional markdown wrapping (**VO:**, *VO:*, _VO:_, - VO:, > VO:)
-          # and surrounding whitespace. Rejects mid-sentence text and look-alikes (VOLUME:, VO-2:).
-          VO_RE = re.compile(r'^[\s>*_`#\-]*\**\s*VO\s*\**\s*:\s*[*_`]*\s*(.*?)[*_`\s]*$')
-
           text = os.environ['SCRIPT_TEXT']
-          vo_lines, unmatched = [], []
+          vo_lines = []
           for line in text.splitlines():
-              m = VO_RE.match(line)
-              if m and m.group(1).strip():
-                  vo_lines.append(m.group(1).strip())
-              elif re.search(r'vo', line, re.I):
-                  unmatched.append(line.strip()[:120])
-          print(f'VO matches: {len(vo_lines)}; lines mentioning vo but unmatched: {len(unmatched)}')
+              m = re.search(r'(?:\*\*|\*|_)?VO(?:\*\*|\*|_)?:\s*(.+?)\s*$', line)
+              if m:
+                  vo_lines.append(m.group(1))
           if not vo_lines:
-              for cand in unmatched[:5]:
-                  print(f'  candidate: {cand!r}')
               sys.exit('ERROR: no VO: lines found in script input')
           vo_text = ' '.join(vo_lines)
-          print(f'VO characters: {len(vo_text)}')
+          print(f'VO lines: {len(vo_lines)}, characters: {len(vo_text)}')
 
           stem = 'btm-voice/symbiote-part2-raw'
           mp3 = stem + '.mp3'
@@ -273,6 +264,8 @@ jobs:
               sys.exit('ERROR: btm-voice/symbiote-part2-raw.mp3 is missing or empty')
           print(f'{mp3} size: {os.path.getsize(mp3)} bytes')
           PY
+          )
+          python -c "$PYCODE"
           ls -lh btm-voice/
 
       - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
