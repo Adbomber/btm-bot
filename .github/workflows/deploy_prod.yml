@@ -231,41 +231,8 @@ jobs:
           SCRIPT_TEXT: ${{ inputs.script }}
         run: |
           mkdir -p btm-voice
-          PYCODE=$(cat <<'PY'
-          import os, re, subprocess, sys
-          from scripts.episode.voice import synth_line
-
-          text = os.environ['SCRIPT_TEXT']
-          vo_lines = []
-          for line in text.splitlines():
-              m = re.search(r'(?:\*\*|\*|_)?VO(?:\*\*|\*|_)?:\s*(.+?)\s*$', line)
-              if m:
-                  vo_lines.append(m.group(1))
-          if not vo_lines:
-              sys.exit('ERROR: no VO: lines found in script input')
-          vo_text = ' '.join(vo_lines)
-          print(f'VO lines: {len(vo_lines)}, characters: {len(vo_text)}')
-
-          stem = 'btm-voice/symbiote-part2-raw'
-          mp3 = stem + '.mp3'
-          espeak = stem + '_espeak.wav'
-          synth_line(vo_text, stem)
-
-          # edge-tts failed and synth_line fell back to espeak-ng (wav only).
-          # Re-encode to mp3 so prep_audio.py receives a valid MPEG file.
-          if os.path.exists(espeak):
-              if os.path.exists(mp3):
-                  os.remove(mp3)
-              subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', espeak,
-                              '-codec:a', 'libmp3lame', '-q:a', '2', mp3], check=True)
-              print('edge-tts failed; encoded espeak wav to mp3')
-
-          if not os.path.exists(mp3) or os.path.getsize(mp3) == 0:
-              sys.exit('ERROR: btm-voice/symbiote-part2-raw.mp3 is missing or empty')
-          print(f'{mp3} size: {os.path.getsize(mp3)} bytes')
-          PY
-          )
-          python -c "$PYCODE"
+          printf '%s' 'aW1wb3J0IG9zLCByZSwgc3VicHJvY2Vzcywgc3lzCmZyb20gc2NyaXB0cy5lcGlzb2RlLnZvaWNlIGltcG9ydCBzeW50aF9saW5lCgp0ZXh0ID0gb3MuZW52aXJvblsnU0NSSVBUX1RFWFQnXQp2b19saW5lcyA9IFtdCmZvciBsaW5lIGluIHRleHQuc3BsaXRsaW5lcygpOgogICAgbSA9IHJlLnNlYXJjaChyJyg/OlwqXCp8XCp8Xyk/Vk8oPzpcKlwqfFwqfF8pPzpccyooLis/KVxzKiQnLCBsaW5lKQogICAgaWYgbToKICAgICAgICB2b19saW5lcy5hcHBlbmQobS5ncm91cCgxKSkKaWYgbm90IHZvX2xpbmVzOgogICAgc3lzLmV4aXQoJ0VSUk9SOiBubyBWTzogbGluZXMgZm91bmQgaW4gc2NyaXB0IGlucHV0JykKdm9fdGV4dCA9ICcgJy5qb2luKHZvX2xpbmVzKQpwcmludChmJ1ZPIGxpbmVzOiB7bGVuKHZvX2xpbmVzKX0sIGNoYXJhY3RlcnM6IHtsZW4odm9fdGV4dCl9JykKCnN0ZW0gPSAnYnRtLXZvaWNlL3N5bWJpb3RlLXBhcnQyLXJhdycKbXAzID0gc3RlbSArICcubXAzJwplc3BlYWsgPSBzdGVtICsgJ19lc3BlYWsud2F2JwpzeW50aF9saW5lKHZvX3RleHQsIHN0ZW0pCgojIGVkZ2UtdHRzIGZhaWxlZCBhbmQgc3ludGhfbGluZSBmZWxsIGJhY2sgdG8gZXNwZWFrLW5nICh3YXYgb25seSkuCiMgUmUtZW5jb2RlIHRvIG1wMyBzbyBwcmVwX2F1ZGlvLnB5IHJlY2VpdmVzIGEgdmFsaWQgTVBFRyBmaWxlLgppZiBvcy5wYXRoLmV4aXN0cyhlc3BlYWspOgogICAgaWYgb3MucGF0aC5leGlzdHMobXAzKToKICAgICAgICBvcy5yZW1vdmUobXAzKQogICAgc3VicHJvY2Vzcy5ydW4oWydmZm1wZWcnLCAnLXknLCAnLWxvZ2xldmVsJywgJ2Vycm9yJywgJy1pJywgZXNwZWFrLAogICAgICAgICAgICAgICAgICAgICctY29kZWM6YScsICdsaWJtcDNsYW1lJywgJy1xOmEnLCAnMicsIG1wM10sIGNoZWNrPVRydWUpCiAgICBwcmludCgnZWRnZS10dHMgZmFpbGVkOyBlbmNvZGVkIGVzcGVhayB3YXYgdG8gbXAzJykKCmlmIG5vdCBvcy5wYXRoLmV4aXN0cyhtcDMpIG9yIG9zLnBhdGguZ2V0c2l6ZShtcDMpID09IDA6CiAgICBzeXMuZXhpdCgnRVJST1I6IGJ0bS12b2ljZS9zeW1iaW90ZS1wYXJ0Mi1yYXcubXAzIGlzIG1pc3Npbmcgb3IgZW1wdHknKQpwcmludChmJ3ttcDN9IHNpemU6IHtvcy5wYXRoLmdldHNpemUobXAzKX0gYnl0ZXMnKQo=' | base64 -d > generate_vo.py
+          python3 generate_vo.py
           ls -lh btm-voice/
 
       - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
