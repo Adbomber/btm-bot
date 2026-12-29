@@ -235,6 +235,12 @@ jobs:
           python3 generate_vo.py
           ls -lh btm-voice/
 
+      - name: Prepare btm-anim-rig input
+        run: |
+          mkdir -p ./btm-anim-rig
+          cp ./btm-video-kit/engine/opening/symbiote-words-v3.json ./btm-anim-rig/symbiote-words-v3.json
+          ls -l ./btm-anim-rig/symbiote-words-v3.json
+
       - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
         env:
           VO_ENGINE: ${{ steps.vo.outputs.engine }}
