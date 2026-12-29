@@ -35,23 +35,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Auto-unpack btm-video-kit.zip
+      - name: Auto-unpack btm-video-kit.zip (flatten nested layout)
         run: |
           if [ -f btm-video-kit.zip ]; then
-            echo "Found btm-video-kit.zip; unpacking to btm-video-kit/"
+            echo "Found btm-video-kit.zip; unpacking"
             sudo apt-get update
             sudo apt-get install -y unzip
-            unzip -q -o btm-video-kit.zip -d btm-video-kit
-            rm -f btm-video-kit.zip
+            rm -rf _kit_tmp
+            unzip -q -o btm-video-kit.zip -d _kit_tmp
+            ENG=$(find _kit_tmp -type d -path '*/engine/full' | head -n 1)
+            if [ -z "$ENG" ]; then
+              echo "::error::btm-video-kit.zip does not contain an engine/full directory"
+              exit 1
+            fi
+            KIT_ROOT=$(dirname "$(dirname "$ENG")")
+            echo "Kit root inside zip: $KIT_ROOT"
+            rm -rf btm-video-kit
+            mkdir -p btm-video-kit
+            cp -a "$KIT_ROOT"/. btm-video-kit/
+            rm -rf _kit_tmp btm-video-kit.zip
           else
             echo "No btm-video-kit.zip found; using existing btm-video-kit/ directory"
           fi
+          if [ ! -d btm-video-kit/engine/full ]; then
+            echo "::error::btm-video-kit/engine/full is missing after unpack"
+            find btm-video-kit -maxdepth 3 -print 2>/dev/null || true
+            exit 1
+          fi
+          echo "Kit ready at btm-video-kit/engine/full"
+          ls -la btm-video-kit/engine/full
 
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: npm
-          cache-dependency-path: btm-video-kit/engine/full/package-lock.json
 
       - uses: actions/setup-python@v5
         with:
