@@ -69,18 +69,22 @@ jobs:
 
       - name: Find Engine Directory
         run: |
-          PKG=$(find btm-video-kit -name package.json -not -path '*/node_modules/*' | head -n 1)
+          find . -name package.json -not -path '*/node_modules/*' > found_packages.txt
+          PKG=$(head -n 1 found_packages.txt)
           if [ -z "$PKG" ]; then
-            echo "::error::No package.json found under btm-video-kit/; cannot locate engine directory"
+            echo "::error::No package.json found in the repository. Contents of found_packages.txt:"
+            cat found_packages.txt
             exit 1
           fi
+          echo "All package.json files found:"
+          cat found_packages.txt
           DIR=$(cd "$(dirname "$PKG")" && pwd)
           if [ -z "$DIR" ] || [ ! -d "$DIR" ]; then
-            echo "::error::ENGINE_DIR resolved empty or invalid"
+            echo "::error::ENGINE_DIR resolved empty or invalid for $PKG"
             exit 1
           fi
           echo "ENGINE_DIR=$DIR" >> "$GITHUB_ENV"
-          echo "Engine directory: $DIR"
+          echo "Engine directory: $DIR (from $PKG)"
 
       - uses: actions/setup-node@v4
         with:
