@@ -231,6 +231,9 @@ jobs:
           VO_ENGINE: ${{ steps.vo.outputs.engine }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: |
+          echo "DIAG-PREP: CWD=$(pwd) ENGINE_DIR=$ENGINE_DIR"
+          find . -maxdepth 4 -name "btm-voice" || true
+          ls -R . || true
           python "${{ env.ENGINE_DIR }}/prep_audio.py" \
             --engine "$VO_ENGINE" \
             --voice-id "$EL_VOICE_ID" \
