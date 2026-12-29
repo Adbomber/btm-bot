@@ -1,29 +1,29 @@
 {
-  "title": "Doctor Doom Life Scout Opener QA",
-  "overall_score": "4/10",
-  "hook_score": "5/10",
+  "title": "Latverian Iron Fist Opener",
+  "overall_score": "5/10",
+  "hook_score": "4/10",
   "benchmark": "Symbiote v3 / Born in Lore",
-  "summary": "The video completely violates the 60-second constraint with a massive 309-second runtime, while failing to consistently apply Symbiote v3 rim lighting and badge angles.",
+  "summary": "The visuals fail to adhere strictly to the Symbiote v3 aesthetic standards, utilizing weak bottom captioning instead of bold central banners and mismanaged color tones.",
   "flaws": [
-    "Duration is 309 seconds instead of the requested 60-second limit.",
-    "Banners lack the mandatory top-left skew and strict 1-3 word constraint in several frames.",
-    "Character outlines are too thin and lack the heavy black ink look.",
-    "Color grading misses the specific cyan/amber/red rim lighting balance in multiple scenes."
+    "Captions are small, white, and placed at the bottom instead of bold 1-3 word caps banners",
+    "Background color lacks the required deep #080B14 navy richness",
+    "Missing cyan/amber/red rim lighting discipline on the central character",
+    "Pacing across frames looks static rather than utilizing punchy 2-4 second dynamic choice framing"
   ],
   "fixes": [
-    "Trim the script strictly down to 60 seconds to match format requirements.",
-    "Apply a consistent top-left rotation skew to all yellow text banners.",
-    "Increase outline thickness on character rigs to match Symbiote v3 ink style.",
-    "Inject distinct cyan and amber rim lights onto the character silhouettes."
+    "Replace bottom-aligned white subtitles with top-left skewed, bold 1-3 word uppercase text banners",
+    "Adjust background palette to pure #080B14 dark navy with sharp cyan and amber rim lighting",
+    "Increase visual contrast and enforce thicker black ink outlines on all character layers",
+    "Cut between frames more aggressively to match Born in Lore rapid-fire rhythm"
   ],
-  "run_id": "52490633415",
-  "generated_at": "2026-12-29T09:42:37Z",
+  "run_id": "52553494440",
+  "generated_at": "2026-12-29T15:40:51Z",
   "model": "gemini-3.5-flash-lite",
   "ai_status": "ok",
   "technical": {
-    "duration": 309.33,
+    "duration": 46.6,
     "resolution": "1920x1080",
-    "black_frames": [],
-    "silence_gaps": []
+    "black_frames": 0,
+    "silence_gaps": 0
   }
 }
