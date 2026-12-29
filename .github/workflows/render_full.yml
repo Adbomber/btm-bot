@@ -61,6 +61,9 @@ jobs:
             exit 1
           fi
 
+      - name: Debug - Full Repo Tree
+        run: ls -R .
+
       - name: Debug - list btm-video-kit file tree
         run: ls -R btm-video-kit
 
