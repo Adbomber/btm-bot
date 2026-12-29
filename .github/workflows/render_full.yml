@@ -25,7 +25,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      ENGINE_DIR: ${{ github.workspace }}/btm-video-kit/engine/full
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
       TITLE: ${{ inputs.title }}
       SCRIPT_TEXT: ${{ inputs.script }}
@@ -57,16 +56,28 @@ jobs:
           else
             echo "No btm-video-kit.zip found; using existing btm-video-kit/ directory"
           fi
-          if [ ! -d btm-video-kit/engine/full ]; then
-            echo "::error::btm-video-kit/engine/full is missing after unpack"
-            find btm-video-kit -maxdepth 3 -print 2>/dev/null || true
+          if [ ! -d btm-video-kit ]; then
+            echo "::error::btm-video-kit/ is missing after unpack"
             exit 1
           fi
-          echo "Kit ready at btm-video-kit/engine/full"
-          ls -la btm-video-kit/engine/full
 
       - name: Debug - list btm-video-kit file tree
         run: ls -R btm-video-kit
+
+      - name: Find Engine Directory
+        run: |
+          PKG=$(find btm-video-kit -name package.json -not -path '*/node_modules/*' | head -n 1)
+          if [ -z "$PKG" ]; then
+            echo "::error::No package.json found under btm-video-kit/; cannot locate engine directory"
+            exit 1
+          fi
+          DIR=$(cd "$(dirname "$PKG")" && pwd)
+          if [ -z "$DIR" ] || [ ! -d "$DIR" ]; then
+            echo "::error::ENGINE_DIR resolved empty or invalid"
+            exit 1
+          fi
+          echo "ENGINE_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Engine directory: $DIR"
 
       - uses: actions/setup-node@v4
         with:
@@ -91,6 +102,7 @@ jobs:
       - name: Install Node packages and Playwright Chromium
         working-directory: ${{ env.ENGINE_DIR }}
         run: |
+          test -f package.json || { echo "::error::package.json missing in ${{ env.ENGINE_DIR }}"; exit 1; }
           npm ci || npm install
           npx playwright install --with-deps chromium
 
@@ -114,13 +126,13 @@ jobs:
           VO_ENGINE: ${{ steps.vo.outputs.engine }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: |
-          python "$ENGINE_DIR/prep_audio.py" \
+          python "${{ env.ENGINE_DIR }}/prep_audio.py" \
             --engine "$VO_ENGINE" \
             --voice-id "$EL_VOICE_ID" \
             --model "$EL_MODEL" \
             --atempo "$VO_ATEMPO" \
             --script "$SCRIPT_TEXT" \
-            --out "$ENGINE_DIR/out" \
+            --out "${{ env.ENGINE_DIR }}/out" \
             --whisper-model base \
             --measure-rms
 
