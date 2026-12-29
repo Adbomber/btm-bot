@@ -231,12 +231,12 @@ jobs:
           SCRIPT_TEXT: ${{ inputs.script }}
         run: |
           mkdir -p btm-voice
-          PYCODE=$(cat <<'PY'
+          python3 - <<'PY'
           import os, re, subprocess, sys
           from scripts.episode.voice import synth_line
 
           # Matches VO markers with optional markdown wrapping (**VO:**, *VO:*, _VO:_, - VO:, > VO:)
-          # and surrounding whitespace. Rejects mid-sentence text ("Some VO: ...") and look-alikes (VOLUME:, VO-2:).
+          # and surrounding whitespace. Rejects mid-sentence text and look-alikes (VOLUME:, VO-2:).
           VO_RE = re.compile(r'^[\s>*_`#\-]*\**\s*VO\s*\**\s*:\s*[*_`]*\s*(.*?)[*_`\s]*$')
 
           text = os.environ['SCRIPT_TEXT']
@@ -273,8 +273,6 @@ jobs:
               sys.exit('ERROR: btm-voice/symbiote-part2-raw.mp3 is missing or empty')
           print(f'{mp3} size: {os.path.getsize(mp3)} bytes')
           PY
-          )
-          python -c "$PYCODE"
           ls -lh btm-voice/
 
       - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
