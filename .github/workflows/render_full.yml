@@ -11,6 +11,26 @@ on:
         description: Scene script with BADGE:, VO:, VISUAL:, BANNER:, SFX: lines per scene (blank line between scenes)
         required: true
         type: string
+      voice:
+        description: Optional edge-tts voice name
+        required: false
+        default: en-US-GuyNeural
+        type: string
+      speed:
+        description: Optional edge-tts speaking rate, for example +25% or -10%
+        required: false
+        default: '+0%'
+        type: string
+      chat_id:
+        description: Optional Telegram chat id
+        required: false
+        default: ''
+        type: string
+      topic:
+        description: Optional topic
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
