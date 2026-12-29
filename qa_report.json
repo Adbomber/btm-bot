@@ -1,27 +1,27 @@
 {
-  "title": "Latverian Iron Fist Opener",
+  "title": "10 Minutes Smash Latveria Defense",
   "overall_score": "5/10",
   "hook_score": "4/10",
   "benchmark": "Symbiote v3 / Born in Lore",
-  "summary": "The visuals fail to adhere strictly to the Symbiote v3 aesthetic standards, utilizing weak bottom captioning instead of bold central banners and mismanaged color tones.",
+  "summary": "The visuals completely miss the Symbiote v3 aesthetic by using generic stick-figure character art instead of high-contrast ink-outlined character renders, and the pacing drags past the optimal 2-4 second cut window.",
   "flaws": [
-    "Captions are small, white, and placed at the bottom instead of bold 1-3 word caps banners",
-    "Background color lacks the required deep #080B14 navy richness",
-    "Missing cyan/amber/red rim lighting discipline on the central character",
-    "Pacing across frames looks static rather than utilizing punchy 2-4 second dynamic choice framing"
+    "Character art uses weak thin lines instead of thick black Symbiote ink outlines.",
+    "Background color palette lacks the signature deep #080B14 navy tone with crisp cyan and amber rim lighting.",
+    "Banners rely on too many words and lack the punchy 1-3 word constraint.",
+    "Too much dead space in the lower third with unformatted subtitle text."
   ],
   "fixes": [
-    "Replace bottom-aligned white subtitles with top-left skewed, bold 1-3 word uppercase text banners",
-    "Adjust background palette to pure #080B14 dark navy with sharp cyan and amber rim lighting",
-    "Increase visual contrast and enforce thicker black ink outlines on all character layers",
-    "Cut between frames more aggressively to match Born in Lore rapid-fire rhythm"
+    "Replace stick-figure character with a heavily stylized, thick-ink-outlined avatar featuring dramatic cyan/amber rim lights.",
+    "Shorten text banners to 1-3 bold all-caps words positioned strictly in the top-left skewed badge format.",
+    "Increase cut frequency to strictly hit the 2-4 second pacing rhythm from Born in Lore.",
+    "Remove standard subtitle blocks and replace with dynamic kinetic typography matching the banner aesthetic."
   ],
-  "run_id": "52553494440",
-  "generated_at": "2026-12-29T15:40:51Z",
+  "run_id": "52556016567",
+  "generated_at": "2026-12-29T15:54:32Z",
   "model": "gemini-3.5-flash-lite",
   "ai_status": "ok",
   "technical": {
-    "duration": 46.6,
+    "duration": 46.03,
     "resolution": "1920x1080",
     "black_frames": 0,
     "silence_gaps": 0
