@@ -12,6 +12,10 @@ const cv = document.getElementById('c');
 const g = cv.getContext('2d');
 let TL = null;
 
+const NAVY = '#080B14';
+const RIM = { cyan: '#00f0ff', amber: '#ffaa00', crimson: '#ff1a1a' };
+const INK = 10;  // bold black ink outline width (px) for characters and props
+
 const PAL = {
   skyline:  { top: '#070a18', bot: '#2b1d46', rim: '#3fd0ff', accent: '#ffb347' },
   rain:     { top: '#05080f', bot: '#1a2a3a', rim: '#7fb2ff', accent: '#e8f1ff' },
@@ -69,14 +73,14 @@ function drawCity(d, p, t) {
     const y = H - b.h;
     g.fillStyle = '#06060c';
     g.fillRect(b.x, y, b.w, b.h + 10);
-    g.fillStyle = hexA(p.rim, 0.9);
-    g.fillRect(b.x, y, 4, b.h);
+    g.fillStyle = hexA(RIM.cyan, 0.9);
+    g.fillRect(b.x, y, 6, b.h);
     for (const [i, j, ph] of b.win) {
       g.fillStyle = hexA(p.accent, 0.55 + 0.45 * Math.sin(t * 2.2 + ph));
       g.fillRect(b.x + 10 + i * 28, y + 14 + j * 44, 12, 18);
     }
     g.strokeStyle = '#000';
-    g.lineWidth = 7;
+    g.lineWidth = INK;
     g.strokeRect(b.x, y, b.w, b.h + 10);
   }
 }
@@ -90,9 +94,12 @@ function drawLab(p, t) {
     const px = 120 + k * 440, py = 120 + (k % 2) * 80;
     g.fillStyle = 'rgba(4,16,18,0.8)';
     g.fillRect(px, py, 380, 240);
-    g.strokeStyle = hexA(p.rim, 0.8);
-    g.lineWidth = 4;
+    g.strokeStyle = '#000';
+    g.lineWidth = INK;
     g.strokeRect(px, py, 380, 240);
+    g.strokeStyle = hexA(RIM.cyan, 0.9);
+    g.lineWidth = 4;
+    g.strokeRect(px + 4, py + 4, 372, 232);
     g.fillStyle = hexA(p.rim, 0.8);
     for (let b = 0; b < 14; b++) {
       const h = 40 + 150 * Math.abs(Math.sin(t * 1.7 + b * 0.7 + k));
@@ -123,6 +130,8 @@ function drawRain(d, t, strength) {
 
 function drawBg(name, t, d) {
   const p = PAL[name];
+  g.fillStyle = NAVY;
+  g.fillRect(-300, -300, W + 600, H + 600);
   const gr = g.createLinearGradient(0, 0, 0, H);
   gr.addColorStop(0, p.top); gr.addColorStop(1, p.bot);
   g.fillStyle = gr;
@@ -138,7 +147,7 @@ function drawBg(name, t, d) {
   if (name === 'showdown') drawRain(d, t, 0.4);
   const pulse = 0.6 + 0.4 * Math.sin(t * 3.1);
   const rl = g.createRadialGradient(-100, H * 0.9, 50, -100, H * 0.9, 900);
-  rl.addColorStop(0, hexA(p.rim, 0.35 * pulse)); rl.addColorStop(1, hexA(p.rim, 0));
+  rl.addColorStop(0, hexA(RIM.amber, 0.25 * pulse)); rl.addColorStop(1, hexA(RIM.amber, 0));
   g.fillStyle = rl;
   g.fillRect(-300, -300, W + 600, H + 600);
 }
@@ -160,10 +169,12 @@ function drawSpeedlines(d, amount, cx, cy) {
   g.restore();
 }
 
-function limb(pts, s, col) {
+// Bold ink outline (black) under a colored rim halo and fill.
+function limb(pts, s, col, rim) {
   g.lineCap = 'round'; g.lineJoin = 'round';
   const path = () => { g.beginPath(); pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); };
-  path(); g.strokeStyle = '#000'; g.lineWidth = 40 * s; g.stroke();
+  path(); g.strokeStyle = '#000'; g.lineWidth = 40 * s + INK * 2; g.stroke();
+  path(); g.strokeStyle = rim; g.lineWidth = 26 * s + 8; g.stroke();
   path(); g.strokeStyle = col; g.lineWidth = 26 * s; g.stroke();
 }
 
@@ -181,14 +192,17 @@ function drawFigure(cx, base, s, t, pose, p, talking) {
   const coatPts = [[-120 + tx, tt], [120 + tx, tt], [150, tb], [190 + flap, 30], [-190 + flap, 30], [-150, tb]];
   const coatPath = () => { g.beginPath(); coatPts.forEach((q, i) => i ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))); g.closePath(); };
 
-  limb([[X(-60), Y(-170)], [X(-75), Y(20)]], s, coat);
-  limb([[X(60), Y(-170)], [X(75), Y(20)]], s, coat);
+  limb([[X(-60), Y(-170)], [X(-75), Y(20)]], s, coat, RIM.cyan);
+  limb([[X(60), Y(-170)], [X(75), Y(20)]], s, coat, RIM.amber);
 
+  // Coat: crimson rim halo, then bold black ink outline, then fill.
   coatPath();
-  g.strokeStyle = p.rim; g.lineWidth = 14 * s; g.stroke();
+  g.strokeStyle = RIM.crimson; g.lineWidth = 16 * s; g.stroke();
+  coatPath();
+  g.strokeStyle = '#000'; g.lineWidth = INK * 1.5; g.stroke();
   coatPath();
   g.fillStyle = coat; g.fill();
-  g.strokeStyle = '#000'; g.lineWidth = 10 * s; g.stroke();
+  g.strokeStyle = RIM.cyan; g.lineWidth = 3; g.stroke();
 
   const SL = [-125 + tx * 0.6, -400], SR = [125 + tx * 0.6, -400];
   let L, R;
@@ -202,30 +216,33 @@ function drawFigure(cx, base, s, t, pose, p, talking) {
     L = [SL, [-150, -260], [-165, -130]];
     R = [SR, [150, -260], [165, -130]];
   }
-  limb(L.map(q => [X(q[0]), Y(q[1])]), s, coat);
-  limb(R.map(q => [X(q[0]), Y(q[1])]), s, coat);
+  limb(L.map(q => [X(q[0]), Y(q[1])]), s, coat, RIM.cyan);
+  limb(R.map(q => [X(q[0]), Y(q[1])]), s, coat, RIM.amber);
 
+  // Head: bold ink outline with amber rim halo.
   const hx = X(tx), hy = Y(-500), hr = 78 * s;
+  g.beginPath(); g.arc(hx, hy, hr + 8, 0, 6.283);
+  g.strokeStyle = RIM.amber; g.lineWidth = 8; g.stroke();
   g.beginPath(); g.arc(hx, hy, hr, 0, 6.283);
   g.fillStyle = skin; g.fill();
-  g.strokeStyle = '#000'; g.lineWidth = 9 * s; g.stroke();
+  g.strokeStyle = '#000'; g.lineWidth = INK; g.stroke();
   g.beginPath(); g.arc(hx, hy, hr + 2 * s, Math.PI * 1.02, Math.PI * 1.98);
   g.fillStyle = '#0d0f1c'; g.fill();
-  g.strokeStyle = '#000'; g.lineWidth = 6 * s; g.stroke();
+  g.strokeStyle = '#000'; g.lineWidth = INK * 0.8; g.stroke();
 
   for (const side of [-1, 1]) {
     const ex = X(tx + side * 30), ey = Y(-505);
     g.beginPath(); g.ellipse(ex, ey, 16 * s, 13 * s, 0, 0, 6.283);
-    g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 4 * s; g.stroke();
+    g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 5; g.stroke();
     g.beginPath(); g.arc(ex + side * 2 * s, ey, 6 * s, 0, 6.283); g.fillStyle = '#000'; g.fill();
-    g.strokeStyle = '#000'; g.lineWidth = 6 * s;
+    g.strokeStyle = '#000'; g.lineWidth = 8;
     g.beginPath();
     g.moveTo(X(tx + side * 12), Y(-530 + (pose === 'threat' ? 12 : 0)));
     g.lineTo(X(tx + side * 48), Y(-552));
     g.stroke();
   }
 
-  g.strokeStyle = '#000'; g.fillStyle = '#000'; g.lineWidth = 5 * s;
+  g.strokeStyle = '#000'; g.fillStyle = '#000'; g.lineWidth = 6;
   if (talking) {
     const open = (4 + 10 * (0.5 + 0.5 * Math.sin(t * 24))) * s;
     g.beginPath(); g.ellipse(X(tx), Y(-466), 18 * s, open, 0, 0, 6.283); g.fill();
@@ -234,14 +251,21 @@ function drawFigure(cx, base, s, t, pose, p, talking) {
   }
 }
 
+// Top-left comic badge: skewed and tilted, bold ink outline.
 function drawBadge(text) {
   g.font = `bold 44px ${FONT}`;
   const tw = g.measureText(text).width;
   const x = 40, y = 36, w = tw + 44, h = 74;
-  g.fillStyle = 'rgba(8,10,16,0.88)'; g.fillRect(x, y, w, h);
-  g.strokeStyle = '#c8d2e6'; g.lineWidth = 3; g.strokeRect(x, y, w, h);
+  g.save();
+  g.translate(x, y);
+  g.transform(1, 0, Math.tan(-8 * Math.PI / 180), 1, 0, 0);
+  g.rotate(-2 * Math.PI / 180);
+  g.fillStyle = 'rgba(8,11,20,0.92)'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#000'; g.lineWidth = INK * 0.6; g.strokeRect(0, 0, w, h);
+  g.strokeStyle = RIM.cyan; g.lineWidth = 3; g.strokeRect(3, 3, w - 6, h - 6);
   g.fillStyle = '#ffffff'; g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.fillText(text, x + 22, y + h / 2 + 2);
+  g.fillText(text, 22, h / 2 + 2);
+  g.restore();
 }
 
 function drawTitle(text) {
@@ -251,9 +275,11 @@ function drawTitle(text) {
   g.fillText(text, W - 40, 44);
 }
 
+// Impact banner: 1-3 words, bold ALL CAPS, yellow block with white impact text, skewed top-left.
 function drawBanner(text, lt, dur) {
   const start = 0.15, pop = 0.32;
   if (!text || lt < start) return;
+  text = String(text).toUpperCase();
   const k = clamp((lt - start) / pop, 0, 1);
   const fadeOut = clamp((dur - 0.25 - lt) / 0.2, 0, 1);
   if (fadeOut <= 0) return;
@@ -262,14 +288,18 @@ function drawBanner(text, lt, dur) {
   const bw = g.measureText(text).width + 80, bh = size * 1.25;
   g.save();
   g.translate(W / 2, H * 0.22);
-  g.rotate(-7 * Math.PI / 180);
+  g.transform(1, 0, Math.tan(-8 * Math.PI / 180), 1, 0, 0);
+  g.rotate(-2 * Math.PI / 180);
   g.globalAlpha = fadeOut;
   const sc = 0.05 + 0.95 * easeBack(k);
   g.scale(sc, sc);
   g.fillStyle = '#000'; g.fillRect(-bw / 2 + 10, -bh / 2 + 10, bw, bh);
   g.fillStyle = '#ffde00'; g.fillRect(-bw / 2, -bh / 2, bw, bh);
-  g.strokeStyle = '#000'; g.lineWidth = 12; g.strokeRect(-bw / 2, -bh / 2, bw, bh);
-  g.fillStyle = '#0c0c0c'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.strokeStyle = '#000'; g.lineWidth = INK + 2; g.strokeRect(-bw / 2, -bh / 2, bw, bh);
+  g.strokeStyle = RIM.crimson; g.lineWidth = 4; g.strokeRect(-bw / 2 - 6, -bh / 2 - 6, bw + 12, bh + 12);
+  g.fillStyle = '#ffffff'; g.lineJoin = 'round'; g.lineWidth = 12; g.strokeStyle = '#000';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.strokeText(text, 0, 4);
   g.fillText(text, 0, 4);
   g.restore();
   g.globalAlpha = 1;
@@ -283,14 +313,14 @@ function drawHud(t, total) {
   g.fillStyle = '#e6e6f0'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   g.fillText('THREAT METER', x, labelY + 30);
   const blink = Math.sin(t * 5) > 0 ? 1 : 0.2;
-  g.fillStyle = `rgba(255,50,50,${blink})`;
+  g.fillStyle = `rgba(255,26,26,${blink})`;
   g.beginPath(); g.arc(x + 330, labelY + 22, 9, 0, 6.283); g.fill();
   g.fillStyle = 'rgba(15,15,20,0.87)'; g.fillRect(x, barY, barW, barH);
   const fill = (barW - 6) * prog;
   const grad = g.createLinearGradient(x, 0, x + barW, 0);
-  grad.addColorStop(0, '#ffb13b'); grad.addColorStop(1, '#ff3b2f');
+  grad.addColorStop(0, RIM.amber); grad.addColorStop(1, RIM.crimson);
   g.globalAlpha = pulse; g.fillStyle = grad; g.fillRect(x + 3, barY + 3, fill, barH - 6); g.globalAlpha = 1;
-  g.strokeStyle = '#e6e6f0'; g.lineWidth = 3; g.strokeRect(x, barY, barW, barH);
+  g.strokeStyle = '#000'; g.lineWidth = INK * 0.5; g.strokeRect(x, barY, barW, barH);
   g.strokeStyle = 'rgba(230,230,240,0.5)'; g.lineWidth = 2;
   for (let i = 1; i < 10; i++) { const tx = x + (barW * i) / 10; g.beginPath(); g.moveTo(tx, barY + barH); g.lineTo(tx, barY + barH + 8); g.stroke(); }
 }
@@ -333,7 +363,7 @@ window.renderAt = function (t) {
   g.clearRect(0, 0, W, H);
   if (!TL) return;
   const sc = sceneAt(t);
-  if (!sc) { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); return; }
+  if (!sc) { g.fillStyle = NAVY; g.fillRect(0, 0, W, H); return; }
 
   const d = sceneData(sc);
   const p = PAL[d.bg];
