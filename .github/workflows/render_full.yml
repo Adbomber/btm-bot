@@ -35,6 +35,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Auto-unpack btm-video-kit.zip
+        run: |
+          if [ -f btm-video-kit.zip ]; then
+            echo "Found btm-video-kit.zip; unpacking to btm-video-kit/"
+            sudo apt-get update
+            sudo apt-get install -y unzip
+            unzip -q -o btm-video-kit.zip -d btm-video-kit
+            rm -f btm-video-kit.zip
+          else
+            echo "No btm-video-kit.zip found; using existing btm-video-kit/ directory"
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
