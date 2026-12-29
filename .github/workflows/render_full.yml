@@ -19,6 +19,8 @@ jobs:
   render:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: write
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
     steps:
@@ -54,10 +56,45 @@ jobs:
           SCRIPT_TEXT: ${{ inputs.script }}
         run: python scripts/render_episode.py
 
-      - name: Upload output.mp4 artifact
+      - name: Post-render QA
+        continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RUN_ID: ${{ github.run_id }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::warning::GEMINI_API_KEY is missing; Gemini review will be skipped"
+          fi
+          timeout 300 python scripts/post_render_qa.py || echo "::warning::post-render QA step exited with an error"
+
+      - name: Upload render artifacts
         uses: actions/upload-artifact@v4
         with:
           name: output-mp4
-          path: output.mp4
+          path: |
+            output.mp4
+            qa_report.json
+            qa_contact_sheet.jpg
           if-no-files-found: error
           retention-days: 7
+
+      - name: Commit QA report to main
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f qa_report.json ] && [ ! -f qa_contact_sheet.jpg ]; then
+            echo "::warning::No QA files to commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f qa_report.json qa_contact_sheet.jpg 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No changes to QA files"
+            exit 0
+          fi
+          git commit -m "Update post-render QA report [skip ci]"
+          git push origin HEAD:${GITHUB_REF_NAME}
