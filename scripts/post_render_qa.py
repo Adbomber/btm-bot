@@ -20,6 +20,7 @@ REPORT = "qa_report.json"
 FRAMES_DIR = "qa_frames"
 MODEL = "gemini-3.5-flash-lite"
 MAX_SHEET_BYTES = 1024 * 1024
+NONE_DETECTED = 0  # reported value when a technical check finds nothing
 
 PROMPT = (
     "You are a blunt viral YouTube QA analyst. Review this 4x2 contact sheet of 8 frames sampled "
@@ -84,15 +85,17 @@ def build_sheet():
 
 
 def detect_black():
+    """Return list of black segments, or 0 when none are detected."""
     r = run(["ffmpeg", "-hide_banner", "-nostats", "-i", VIDEO, "-an",
              "-vf", "blackdetect=d=0.1:pix_th=0.10", "-f", "null", "-"])
     segments = []
     for s, e in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", r.stderr):
         segments.append({"start": float(s), "end": float(e), "duration": round(float(e) - float(s), 2)})
-    return segments
+    return segments or NONE_DETECTED
 
 
 def detect_silence(duration):
+    """Return list of silence gaps, or 0 when none are detected."""
     r = run(["ffmpeg", "-hide_banner", "-nostats", "-i", VIDEO, "-vn",
              "-af", "silencedetect=n=-50dB:d=2", "-f", "null", "-"])
     starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", r.stderr)]
@@ -104,7 +107,7 @@ def detect_silence(duration):
         else:
             e, d = duration, max(duration - s, 0.0)
         gaps.append({"start": s, "end": round(e, 2), "duration": round(d, 2)})
-    return gaps
+    return gaps or NONE_DETECTED
 
 
 def call_gemini(tech):
@@ -151,7 +154,8 @@ def normalize_review(raw):
 
 
 def main():
-    tech = {"duration": None, "resolution": None, "black_frames": [], "silence_gaps": []}
+    tech = {"duration": None, "resolution": None, "black_frames": NONE_DETECTED,
+            "silence_gaps": NONE_DETECTED}
     report = {}
     ai_status = "skipped"
     try:
