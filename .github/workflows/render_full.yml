@@ -106,6 +106,19 @@ jobs:
           echo "ENGINE_DIR=$DIR" >> "$GITHUB_ENV"
           echo "Engine directory: $DIR (from $PKG)"
 
+      - name: Patch hardcoded /workspace paths in engine files
+        run: |
+          echo "Before patch, /workspace references in $ENGINE_DIR:"
+          grep -n "/workspace" "$ENGINE_DIR/prep_audio.py" || echo "none in prep_audio.py"
+          if [ -f "$ENGINE_DIR/prep_audio.py" ]; then
+            sed -i 's|/workspace/|./|g; s|/workspace|.|g' "$ENGINE_DIR/prep_audio.py"
+          else
+            echo "prep_audio.py not found in $ENGINE_DIR; skipping"
+          fi
+          sed -i 's|/workspace/|./|g; s|/workspace|.|g' "$ENGINE_DIR"/*.py "$ENGINE_DIR"/*.sh "$ENGINE_DIR"/*.mjs 2>/dev/null || true
+          echo "After patch, /workspace references in $ENGINE_DIR:"
+          grep -rn "/workspace" "$ENGINE_DIR" --include='*.py' --include='*.sh' --include='*.mjs' || echo "none remaining"
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
