@@ -11,20 +11,35 @@ on:
         description: "Scene script. Use numbered scenes with BADGE:, VO:, VISUAL:, BANNER:, SFX: lines. Plain text is auto-split into 5-6 scenes."
         required: true
         type: string
+      use_elevenlabs:
+        description: "Use ElevenLabs voiceover (requires ELEVENLABS_API_KEY secret). Otherwise edge-tts is used."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   render:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    permissions:
-      contents: write
     env:
+      ENGINE_DIR: ${{ github.workspace }}/btm-video-kit/engine/full
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+      TITLE: ${{ inputs.title }}
+      SCRIPT_TEXT: ${{ inputs.script }}
+      EL_VOICE_ID: nPczCjzI2devNBz1zQrb
+      EL_MODEL: eleven_v4
+      VO_ATEMPO: "1.05"
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: btm-video-kit/engine/full/package-lock.json
 
       - uses: actions/setup-python@v5
         with:
@@ -38,35 +53,108 @@ jobs:
           sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
 
       - name: Install Python packages
-        run: pip install -r requirements-render.txt
+        run: |
+          pip install -r requirements-render.txt
+          pip install edge-tts faster-whisper numpy
 
-      - name: Cache Playwright Chromium
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: .cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('requirements-render.txt') }}
+      - name: Install Node packages and Playwright Chromium
+        working-directory: ${{ env.ENGINE_DIR }}
+        run: |
+          npm ci || npm install
+          npx playwright install --with-deps chromium
 
-      - name: Install Chromium for Playwright
-        run: python -m playwright install --with-deps chromium
-
-      - name: Render episode
+      - name: Resolve voiceover engine
+        id: vo
         env:
-          TITLE: ${{ inputs.title }}
-          SCRIPT_TEXT: ${{ inputs.script }}
-        run: python scripts/render_episode.py
+          EL_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          USE_EL: ${{ inputs.use_elevenlabs }}
+        run: |
+          if [ "$USE_EL" = "true" ] && [ -n "$EL_KEY" ]; then
+            echo "engine=elevenlabs" >> "$GITHUB_OUTPUT"
+          else
+            if [ "$USE_EL" = "true" ]; then
+              echo "::warning::use_elevenlabs=true but ELEVENLABS_API_KEY is missing; falling back to edge-tts"
+            fi
+            echo "engine=edge" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Post-render QA
+      - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
+        env:
+          VO_ENGINE: ${{ steps.vo.outputs.engine }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        run: |
+          python "$ENGINE_DIR/prep_audio.py" \
+            --engine "$VO_ENGINE" \
+            --voice-id "$EL_VOICE_ID" \
+            --model "$EL_MODEL" \
+            --atempo "$VO_ATEMPO" \
+            --script "$SCRIPT_TEXT" \
+            --out "$ENGINE_DIR/out" \
+            --whisper-model base \
+            --measure-rms
+
+      - name: Render chunks (Playwright)
+        working-directory: ${{ env.ENGINE_DIR }}
+        run: node render-chunk.mjs --title "$TITLE" --out out
+
+      - name: Build full mix and final MP4
+        working-directory: ${{ env.ENGINE_DIR }}
+        run: |
+          python make-full-mix.py --in out --out out/final_1280x720.mp4 --size 1280x720 --codec libx264 --pix-fmt yuv420p
+          ffmpeg -y -i out/final_1280x720.mp4 -vf "scale=854:480" -c:v libx264 -pix_fmt yuv420p -c:a copy out/final_854x480.mp4
+          cp out/final_1280x720.mp4 "$GITHUB_WORKSPACE/output.mp4"
+
+      - name: Build QA contact sheet and probe data
+        run: |
+          DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 output.mp4)
+          ffmpeg -y -i output.mp4 -vf "fps=20/${DURATION},scale=384:216,tile=5x4" -frames:v 1 qa_contact_sheet.jpg
+          ffprobe -v error -f lavfi -i "movie=output.mp4,blackdetect=d=0.5:pic_th=0.98" -show_entries tags=lavfi.black_start,lavfi.black_end -of json > black.json || true
+          ffmpeg -nostats -i output.mp4 -af silencedetect=noise=-35dB:d=1.0 -f null - 2> silence.log || true
+          python3 - <<'PY'
+          import json, re
+          black = json.load(open("black.json")) if open("black.json").read().strip() else {}
+          sil = []
+          for line in open("silence.log"):
+              m = re.search(r"silence_(start|end): ([\d.]+)", line)
+              if m:
+                  sil.append([m.group(1), float(m.group(2))])
+          json.dump({"black_frames": black, "silence_gaps": sil}, open("probe.json", "w"), indent=2)
+          PY
+
+      - name: Gemini QA (flash-lite)
         continue-on-error: true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           RUN_ID: ${{ github.run_id }}
-          TITLE: ${{ inputs.title }}
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then
             echo "::warning::GEMINI_API_KEY is missing; Gemini review will be skipped"
+            exit 0
           fi
-          timeout 300 python scripts/post_render_qa.py || echo "::warning::post-render QA step exited with an error"
+          timeout 300 python3 - <<'PY'
+          import base64, json, os, urllib.request
+          img = base64.b64encode(open("qa_contact_sheet.jpg", "rb").read()).decode()
+          probe = open("probe.json").read()
+          prompt = ("You are reviewing a rendered video. The attached 5x4 contact sheet is sampled at 20 frames across the full video. "
+                    "The ffprobe data lists black frame intervals and silence gaps. Return JSON only with keys: "
+                    "verdict (pass|warn|fail), visual_issues (list), audio_issues (list), notes (string). "
+                    "Probe data: " + probe)
+          body = {"contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": img}}]}],
+                  "generationConfig": {"responseMimeType": "application/json"}}
+          url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=" + os.environ["GEMINI_API_KEY"]
+          req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+          resp = json.load(urllib.request.urlopen(req, timeout=240))
+          text = resp["candidates"][0]["content"]["parts"][0]["text"]
+          review = json.loads(text)
+          report = {"run_id": os.environ.get("RUN_ID"), "probe": json.loads(probe), "gemini": review}
+          json.dump(report, open("qa_report.json", "w"), indent=2)
+          PY
+
+      - name: Ensure QA report exists
+        run: |
+          if [ ! -f qa_report.json ]; then
+            python3 -c 'import json; json.dump({"gemini": None, "note": "Gemini QA skipped or failed"}, open("qa_report.json","w"), indent=2)'
+          fi
 
       - name: Upload render artifacts
         uses: actions/upload-artifact@v4
@@ -74,24 +162,21 @@ jobs:
           name: output-mp4
           path: |
             output.mp4
+            ${{ env.ENGINE_DIR }}/out/final_854x480.mp4
             qa_report.json
             qa_contact_sheet.jpg
           if-no-files-found: error
           retention-days: 7
 
-      - name: Commit QA report to main
+      - name: Commit QA files to repo
         if: always()
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ ! -f qa_report.json ] && [ ! -f qa_contact_sheet.jpg ]; then
-            echo "::warning::No QA files to commit"
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f qa_report.json qa_contact_sheet.jpg 2>/dev/null || true
+          git add -f qa_report.json qa_contact_sheet.jpg
           if git diff --cached --quiet; then
             echo "No changes to QA files"
             exit 0
