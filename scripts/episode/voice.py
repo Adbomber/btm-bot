@@ -51,6 +51,11 @@ def _ffmpeg(args):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], check=True)
 
 
+def _measure(path):
+    with wave.open(path, "rb") as w:
+        return w.getnframes() / w.getframerate()
+
+
 def synth_line(text, stem):
     """Synthesize one VO line to a trimmed mono 44.1kHz WAV. Returns a VoiceClip."""
     if VOICE not in ALLOWED_VOICES:
@@ -74,7 +79,18 @@ def synth_line(text, stem):
     )
     _ffmpeg(["-i", src, "-af", af, "-ar", str(SR), "-ac", "1", "-sample_fmt", "s16", out])
 
-    with wave.open(out, "rb") as w:
-        duration = w.getnframes() / w.getframerate()
     rel_words = [(o - lead, d, t) for o, d, t in words]
-    return VoiceClip(path=out, duration=duration, words=rel_words)
+    return VoiceClip(path=out, duration=_measure(out), words=rel_words)
+
+
+def speed_clip(clip, ratio, stem):
+    """Time-compress a VO clip by ratio (pitch preserved) and rescale its word timings to match."""
+    if ratio <= 1.0:
+        return clip
+    if ratio > 2.0:
+        raise ValueError(f"atempo ratio {ratio:.3f} exceeds 2.0")
+    out = stem + "_fit.wav"
+    _ffmpeg(["-i", clip.path, "-af", f"atempo={ratio:.4f}", "-ar", str(SR), "-ac", "1",
+             "-sample_fmt", "s16", out])
+    words = [(o / ratio, d / ratio, t) for o, d, t in clip.words]
+    return VoiceClip(path=out, duration=_measure(out), words=words)

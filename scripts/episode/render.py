@@ -5,12 +5,16 @@ import subprocess
 
 from playwright.sync_api import sync_playwright
 
+from .timeline import MAX_TOTAL
+
 W, H, FPS = 1920, 1080, 30
 STAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stage.html")
 
 
 def render_video(timeline, mix_wav, out_mp4):
     total = float(timeline["duration"])
+    if total > MAX_TOTAL + 1e-6:
+        raise SystemExit(f"Refusing to render {total:.2f}s; hard cap is {MAX_TOTAL:.0f}s")
     frames = int(math.ceil(total * FPS))
     ff = subprocess.Popen(
         [

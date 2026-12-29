@@ -15,6 +15,8 @@ DEFAULT_VISUALS = [
     "final stand over a dark skyline",
 ]
 
+BANNER_MAX_WORDS = 3
+
 
 @dataclass
 class Scene:
@@ -28,6 +30,12 @@ class Scene:
 
 def _clean(s):
     return re.sub(r"\s+", " ", s).strip()
+
+
+def clamp_banner(text):
+    """Impact banners are 1-3 words, bold ALL CAPS."""
+    words = re.findall(r"[A-Za-z0-9']+", text or "")
+    return " ".join(words[:BANNER_MAX_WORDS]).upper()
 
 
 def parse_script(text):
@@ -84,6 +92,7 @@ def parse_script(text):
             sc.badge = f"SCENE {i}/{len(scenes)}"
         if not sc.visual:
             sc.visual = DEFAULT_VISUALS[(i - 1) % len(DEFAULT_VISUALS)]
+        sc.banner = clamp_banner(sc.banner)
     return scenes
 
 
@@ -108,7 +117,6 @@ def auto_split(text):
     scenes = []
     for i in range(n):
         seg = words[bounds[i]:bounds[i + 1]]
-        banner = " ".join(re.sub(r"[^\w']", "", w) for w in seg[:3]).upper().strip()
         if i == 0:
             sfx = ["whoosh"]
         elif i == n - 1:
@@ -120,7 +128,7 @@ def auto_split(text):
             badge=f"DAY 1 - SCENE {i + 1}",
             vo=" ".join(seg),
             visual=DEFAULT_VISUALS[i % len(DEFAULT_VISUALS)],
-            banner=banner,
+            banner=clamp_banner(" ".join(seg)),
             sfx=sfx,
         ))
     return scenes

@@ -6,7 +6,10 @@ from .audio import sfx_kind
 LEAD = 0.20  # pre-roll before each VO line
 TAIL = 0.30  # short breath between scenes (no dead air)
 MIN_DUR = 3.0
+MAX_TOTAL = 60.0  # hard ceiling on total video length (seconds)
 MAX_CAPTION_WORDS = 6
+FIT_MARGIN = 0.2  # keep a small safety gap under MAX_TOTAL
+MAX_SPEEDUP = 2.0  # atempo ceiling per clip
 
 
 def _captions(text, clip, vstart):
@@ -40,12 +43,38 @@ def _captions(text, clip, vstart):
     return caps
 
 
+def scene_duration(voice_len):
+    """Duration of one scene for a VO clip of voice_len seconds (no fallback padding beyond MIN_DUR)."""
+    return max(MIN_DUR, LEAD + voice_len + TAIL)
+
+
+def solve_ratio(voice_lens, limit=MAX_TOTAL - FIT_MARGIN):
+    """Smallest speed-up ratio (>=1.0) so the summed scene durations fit under limit."""
+    def total(r):
+        return sum(scene_duration(v / r) for v in voice_lens)
+
+    if total(1.0) <= limit:
+        return 1.0
+    if total(MAX_SPEEDUP) > limit:
+        raise SystemExit(
+            f"Script cannot fit in {MAX_TOTAL:.0f}s even at {MAX_SPEEDUP:.1f}x voice speed; shorten the script."
+        )
+    lo, hi = 1.0, MAX_SPEEDUP
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if total(mid) > limit:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
 def build(scenes, clips, title):
     """Return (timeline dict for the renderer, voice start times, sfx events)."""
     t = 0.0
     voice_starts, sfx_events, out_scenes = [], [], []
     for sc, clip in zip(scenes, clips):
-        dur = max(MIN_DUR, LEAD + clip.duration + TAIL)
+        dur = scene_duration(clip.duration)
         vstart = t + LEAD
         out_scenes.append({
             "index": sc.index,
