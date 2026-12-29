@@ -34,17 +34,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Debug - Inspect Zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip
+          echo "--- ls -l btm-video-kit.zip ---"
+          ls -l btm-video-kit.zip || echo "btm-video-kit.zip not found in repo root"
+          echo "--- unzip -l btm-video-kit.zip (listing only, no extraction) ---"
+          unzip -l btm-video-kit.zip || echo "unzip -l failed with exit code $?"
+
       - name: Auto-unpack btm-video-kit.zip (flatten nested layout)
         run: |
           if [ -f btm-video-kit.zip ]; then
-            echo "Found btm-video-kit.zip; unpacking"
+            echo "Found btm-video-kit.zip; verifying with unzip -v"
             sudo apt-get update
             sudo apt-get install -y unzip
+            if ! unzip -v btm-video-kit.zip > unzip_verbose.log 2>&1; then
+              echo "::error::unzip -v failed on btm-video-kit.zip; full output follows"
+              cat unzip_verbose.log
+              exit 1
+            fi
+            cat unzip_verbose.log
+            rm -f unzip_verbose.log
             rm -rf _kit_tmp
-            unzip -q -o btm-video-kit.zip -d _kit_tmp
+            if ! unzip -q -o btm-video-kit.zip -d _kit_tmp; then
+              echo "::error::unzip extraction failed on btm-video-kit.zip"
+              exit 1
+            fi
             ENG=$(find _kit_tmp -type d -path '*/engine/full' | head -n 1)
             if [ -z "$ENG" ]; then
               echo "::error::btm-video-kit.zip does not contain an engine/full directory"
+              find _kit_tmp -maxdepth 3 -print || true
               exit 1
             fi
             KIT_ROOT=$(dirname "$(dirname "$ENG")")
