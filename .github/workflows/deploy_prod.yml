@@ -328,9 +328,31 @@ jobs:
           PY
           grep -n -i "sandbox\|dev-shm" "$F" || echo "no sandbox flags in file"
 
+      - name: Print full render-chunk.mjs and browser environment
+        run: |
+          echo "===== BEGIN render-chunk.mjs (full) ====="
+          cat btm-video-kit/engine/full/render-chunk.mjs
+          echo "===== END render-chunk.mjs ====="
+          echo "--- which browsers ---"
+          which chromium chromium-browser google-chrome google-chrome-stable || true
+          echo "--- chromium --version ---"
+          chromium --version || true
+          echo "--- Playwright browsers under $PLAYWRIGHT_BROWSERS_PATH ---"
+          ls -la "$PLAYWRIGHT_BROWSERS_PATH" || true
+          echo "--- node / npm versions ---"
+          node --version || true
+          npm --version || true
+          echo "--- env ---"
+          echo "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-unset} XDG_CACHE_HOME=${XDG_CACHE_HOME:-unset} HOME=$HOME"
+
       - name: Render chunks (Playwright)
         working-directory: ${{ env.ENGINE_DIR }}
-        run: node render-chunk.mjs --title "$TITLE" --out out
+        run: |
+          export XDG_CONFIG_HOME="$GITHUB_WORKSPACE/.config"
+          export XDG_CACHE_HOME="$GITHUB_WORKSPACE/.cache"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME XDG_CACHE_HOME=$XDG_CACHE_HOME"
+          node render-chunk.mjs --title "$TITLE" --out out
 
       - name: Build full mix and final MP4
         working-directory: ${{ env.ENGINE_DIR }}
