@@ -262,6 +262,9 @@ jobs:
             --whisper-model base \
             --measure-rms
 
+      - name: Debug - list btm-video-kit/engine/full
+        run: ls -R ./btm-video-kit/engine/full/
+
       - name: Render chunks (Playwright)
         working-directory: ${{ env.ENGINE_DIR }}
         run: node render-chunk.mjs --title "$TITLE" --out out
