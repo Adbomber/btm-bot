@@ -358,6 +358,40 @@ jobs:
             echo "===== END symbiote-full-scene.html ====="
           fi
 
+      - name: Patch render-chunk.mjs initRes to poll for window.setTimeline before calling it
+        run: |
+          F="$ENGINE_DIR/render-chunk.mjs"
+          cp "$F" /tmp/render-chunk.before-initres.mjs
+          python3 - "$F" <<'PY'
+          import re, subprocess, sys
+          path = sys.argv[1]
+          src = open(path, encoding='utf-8').read()
+          new = '''const initRes = await cdp.send("Runtime.evaluate", {
+            expression: `(async () => {
+              while (!window.setTimeline) { await new Promise(r => setTimeout(r, 100)); }
+              window.setTimeline(${JSON.stringify(tl.shots)}, ${JSON.stringify(tl.dialogueTracks)}, ${JSON.stringify(words)});
+              return Object.keys(window.RENDERERS).length;
+            })()`,
+            returnByValue: true,
+            awaitPromise: true
+          });'''
+          pat = re.compile(r'const initRes = await cdp\.send\("Runtime\.evaluate", \{\s*expression: `window\.setTimeline\(.*?returnByValue: true\s*\}\);', re.S)
+          matches = pat.findall(src)
+          if len(matches) != 1:
+              print(f'::error::expected exactly 1 initRes block, found {len(matches)}; not patching')
+              sys.exit(1)
+          src = pat.sub(lambda m: new, src, count=1)
+          open(path, 'w', encoding='utf-8').write(src)
+          check = subprocess.run(['node', '--check', path], capture_output=True, text=True)
+          if check.returncode != 0:
+              print('node --check failed; restoring original file')
+              print(check.stderr)
+              open(path, 'w', encoding='utf-8').write(open('/tmp/render-chunk.before-initres.mjs', encoding='utf-8').read())
+              sys.exit(1)
+          print('initRes patched; node --check passed')
+          PY
+          grep -n -A 8 "const initRes" "$F" || true
+
       - name: Render chunks (Playwright)
         working-directory: ${{ env.ENGINE_DIR }}
         run: |
