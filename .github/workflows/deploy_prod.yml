@@ -277,6 +277,57 @@ jobs:
           sed -i "1i import { WebSocket } from 'ws';" btm-video-kit/engine/full/render-chunk.mjs
           head -n 3 btm-video-kit/engine/full/render-chunk.mjs
 
+      - name: Inspect render-chunk.mjs and Chrome binaries
+        run: |
+          echo "--- head -n 100 render-chunk.mjs ---"
+          head -n 100 btm-video-kit/engine/full/render-chunk.mjs || true
+          echo "--- Chrome/launch/spawn related lines ---"
+          grep -n -i "spawn\|exec\|chrome\|remote-debugging\|headless\|launch\|sandbox\|9222" btm-video-kit/engine/full/render-chunk.mjs || echo "no matches"
+          echo "--- Chrome binaries on runner ---"
+          which google-chrome || true
+          which google-chrome-stable || true
+          which chromium || true
+          which chromium-browser || true
+          ls -d "$PLAYWRIGHT_BROWSERS_PATH"/* 2>/dev/null || echo "no Playwright browsers under $PLAYWRIGHT_BROWSERS_PATH"
+
+      - name: Add sandbox flags where --no-sandbox is already set in render-chunk.mjs
+        run: |
+          F=btm-video-kit/engine/full/render-chunk.mjs
+          cp "$F" /tmp/render-chunk.orig.mjs
+          python3 - "$F" <<'PY'
+          import re, subprocess, sys
+          path = sys.argv[1]
+          src = open(path, encoding='utf-8').read()
+          orig = src
+          if 'disable-setuid-sandbox' in src:
+              print('flags already present; no change')
+              sys.exit(0)
+          out = []
+          n = 0
+          for line in src.split('\n'):
+              out.append(line)
+              m = re.search(r'(["\x27])--no-sandbox\1\s*,?', line)
+              if m:
+                  indent = line[:len(line) - len(line.lstrip())]
+                  q = m.group(1)
+                  out.append(indent + q + '--disable-setuid-sandbox' + q + ',')
+                  out.append(indent + q + '--disable-dev-shm-usage' + q + ',')
+                  n += 1
+          if n == 0:
+              print('no --no-sandbox argument found; no change applied')
+              sys.exit(0)
+          src = '\n'.join(out)
+          open(path, 'w', encoding='utf-8').write(src)
+          check = subprocess.run(['node', '--check', path], capture_output=True, text=True)
+          if check.returncode != 0:
+              print('node --check failed; restoring original file')
+              print(check.stderr)
+              open(path, 'w', encoding='utf-8').write(orig)
+          else:
+              print(f'added sandbox flags after {n} --no-sandbox line(s); node --check passed')
+          PY
+          grep -n -i "sandbox\|dev-shm" "$F" || echo "no sandbox flags in file"
+
       - name: Render chunks (Playwright)
         working-directory: ${{ env.ENGINE_DIR }}
         run: node render-chunk.mjs --title "$TITLE" --out out
