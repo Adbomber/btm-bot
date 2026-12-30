@@ -345,6 +345,19 @@ jobs:
           echo "--- env ---"
           echo "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-unset} XDG_CACHE_HOME=${XDG_CACHE_HOME:-unset} HOME=$HOME"
 
+      - name: Print render-chunk.mjs and symbiote-full-scene.html in full
+        run: |
+          echo "===== BEGIN render-chunk.mjs (cat) ====="
+          cat btm-video-kit/engine/full/render-chunk.mjs || echo "render-chunk.mjs not at btm-video-kit/engine/full/"
+          echo "===== END render-chunk.mjs ====="
+          HTML=$(find . -name 'symbiote-full-scene.html' -not -path '*/node_modules/*' | head -n 1)
+          echo "symbiote-full-scene.html located at: ${HTML:-NOT FOUND}"
+          if [ -n "$HTML" ]; then
+            echo "===== BEGIN symbiote-full-scene.html (cat) ====="
+            cat "$HTML"
+            echo "===== END symbiote-full-scene.html ====="
+          fi
+
       - name: Render chunks (Playwright)
         working-directory: ${{ env.ENGINE_DIR }}
         run: |
