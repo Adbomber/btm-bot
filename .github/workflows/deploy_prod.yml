@@ -243,6 +243,9 @@ jobs:
           mkdir -p ./btm-anim-rig/full
           cp -r ./btm-video-kit/engine/full/* ./btm-anim-rig/full/
           ls -l ./btm-anim-rig/full
+          mkdir -p ./btm-video-kit/engine/full/btm-anim-rig/full
+          cp ./btm-video-kit/engine/full/symbiote-full-timeline.json ./btm-video-kit/engine/full/btm-anim-rig/full/symbiote-full-timeline.json
+          ls -l ./btm-video-kit/engine/full/btm-anim-rig/full/
 
       - name: Prepare audio (voiceover, RMS loudness, faster-whisper timestamps)
         env:
